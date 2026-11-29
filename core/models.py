@@ -72,7 +72,7 @@ class Household(models.Model):
     mealie_household_slug = models.CharField(max_length=120, blank=True)
     mealie_api_token = models.CharField(max_length=512, blank=True)
     discord_webhook_url = models.URLField(max_length=512, blank=True)
-    monthly_income = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("4200.00"))
+    monthly_income = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
     enable_traffic_cameras = models.BooleanField(default=False)
     traffic_cameras_json = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

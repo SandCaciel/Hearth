@@ -2,10 +2,15 @@
 {% block title %}Meals{% endblock %}
 {% block content %}
 <div class="space-y-4" x-data="{ showTrip: false }">
+
+  <!-- Mealie Recipes & Meal Planner -->
   <section class="h-card rounded-2xl p-4 space-y-3">
-    <div class="flex items-center justify-between">
-      <span class="text-xs font-semibold uppercase tracking-wider h-muted">Mealie Plan &amp; Randomizer</span>
-      <a href="{{ mealie_url }}" target="_blank" class="text-xs font-medium" style="color:var(--h-sky);">Open Mealie ↗</a>
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <span class="text-xs font-semibold uppercase tracking-wider h-muted">Mealie Recipes &amp; Meal Plan</span>
+      <div class="flex items-center gap-3 text-xs font-medium">
+        <a href="{{ meals.recipes_url }}" target="_blank" style="color:var(--h-sky);">Browse Recipes ↗</a>
+        <a href="{{ meals.planner_url }}" target="_blank" style="color:var(--h-amber);">Meal Planner ↗</a>
+      </div>
     </div>
 
     {% if meals.today %}
@@ -14,7 +19,7 @@
         <div class="text-xs h-muted">Today's Scheduled Meal</div>
         <div class="text-sm font-semibold mt-0.5">{{ meals.today.title }}</div>
       </div>
-      <a href="{{ meals.today.url }}" target="_blank" class="text-xs px-3 py-1.5 rounded-lg" style="background:var(--h-sky-soft);color:var(--h-sky);">Recipe ↗</a>
+      <a href="{{ meals.today.url }}" target="_blank" class="text-xs px-3 py-1.5 rounded-lg font-medium" style="background:var(--h-sky-soft);color:var(--h-sky);">Open Recipe ↗</a>
     </div>
     {% endif %}
 
@@ -24,30 +29,71 @@
         <div class="text-xs" style="color:var(--h-amber);">🎲 Random Mealie Pick</div>
         <div class="text-sm font-semibold mt-0.5">{{ random_pick.name }}</div>
       </div>
-      <a href="{{ random_pick.url }}" target="_blank" class="text-xs px-3 py-1.5 rounded-lg font-medium" style="background:var(--h-amber-soft);color:var(--h-amber);">View ↗</a>
+      <a href="{{ random_pick.url }}" target="_blank" class="text-xs px-3 py-1.5 rounded-lg font-medium" style="background:var(--h-amber-soft);color:var(--h-amber);">Open Recipe ↗</a>
     </div>
     {% endif %}
 
-    <form method="post" action="{% url 'meals_random' %}" class="flex gap-2">
+    <form method="post" action="{% url 'meals_random' %}" class="flex flex-wrap gap-2">
       {% csrf_token %}
       <button type="submit" class="px-4 py-2 rounded-xl text-xs font-semibold" style="background:var(--h-sky-soft);color:var(--h-sky);border:1px solid var(--h-sky);">
         🎲 Spin Random Mealie Recipe
       </button>
     </form>
+
+    {% if recent_recipes %}
+    <div class="pt-2 border-t h-border space-y-1.5">
+      <div class="text-xs font-semibold h-muted">Recipes in Mealie</div>
+      <div class="grid sm:grid-cols-2 gap-1.5">
+        {% for r in recent_recipes %}
+        <a href="{{ r.url }}" target="_blank" class="px-3 py-2 rounded-xl h-card-alt flex items-center justify-between gap-2 text-xs hover:opacity-85">
+          <span class="truncate font-medium">{{ r.name }}</span>
+          <span style="color:var(--h-sky);">↗</span>
+        </a>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
   </section>
 
+  <!-- Household Shopping Lists -->
   <section class="h-card rounded-2xl p-4 space-y-3">
-    <div class="flex items-center justify-between">
+    <div class="flex flex-wrap items-center justify-between gap-2">
       <div>
-        <span class="text-xs font-semibold uppercase tracking-wider h-muted">Mealie Shopping List</span>
-        <div class="text-xs h-muted">{{ shopping.list_name|default:"Synced List" }}</div>
+        <span class="text-xs font-semibold uppercase tracking-wider h-muted">Mealie Shopping Lists</span>
+        <div class="text-xs h-muted">
+          {% if shopping.list_id %}
+            Active: <a href="{{ shopping.list_url }}" target="_blank" class="underline" style="color:var(--h-sky);">{{ shopping.list_name }} ↗</a>
+          {% else %}
+            {{ active_household.name }}
+          {% endif %}
+        </div>
       </div>
-      <button @click="showTrip = true" type="button" class="px-3 py-2 rounded-xl text-xs font-semibold text-white" style="background:var(--h-emerald);">
-        Finish Trip &amp; Log Receipt
-      </button>
+      <div class="flex flex-wrap gap-2">
+        <a href="{{ shopping.create_list_url }}" target="_blank" class="px-3 py-2 rounded-xl text-xs font-semibold" style="background:var(--h-sky-soft);color:var(--h-sky);">
+          + Create Shopping List in Mealie ↗
+        </a>
+        <button @click="showTrip = true" type="button" class="px-3 py-2 rounded-xl text-xs font-semibold text-white" style="background:var(--h-emerald);">
+          Finish Trip &amp; Log Receipt
+        </button>
+      </div>
     </div>
 
-    {% if shopping.items %}
+    {% if shopping.lists %}
+    <div class="flex flex-wrap gap-1.5">
+      {% for lst in shopping.lists %}
+      <a href="{{ lst.url }}" target="_blank" class="text-xs px-2.5 py-1 rounded-lg h-card-alt hover:opacity-85" style="color:var(--h-sky);">
+        {{ lst.name }} ↗
+      </a>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    {% if shopping.needs_household_token %}
+      <div class="h-card-alt rounded-xl p-3 text-xs space-y-1.5" style="border-color:var(--h-amber);">
+        <div class="font-semibold" style="color:var(--h-amber);">Link {{ active_household.name }}'s Mealie Token</div>
+        <p class="h-muted">To keep households private, {{ active_household.name }} does not share another household's shopping list. Add a Mealie API token from a {{ active_household.name }} member in <a href="{% url 'settings' %}#mealie" class="underline" style="color:var(--h-amber);">Settings → Mealie</a>, or open Mealie directly.</p>
+      </div>
+    {% elif shopping.items %}
       <div class="space-y-1.5">
         {% for item in shopping.items %}
         <form method="post" action="{% url 'meals_toggle_item' item.id %}">
@@ -64,7 +110,7 @@
         {% endfor %}
       </div>
     {% else %}
-      <p class="text-xs h-muted">No items found or Mealie API key not configured yet. You can still log a grocery receipt directly to Budget above.</p>
+      <p class="text-xs h-muted">No items on this household's shopping list yet. <a href="{{ shopping.create_list_url }}" target="_blank" class="underline" style="color:var(--h-sky);">Create or edit lists in Mealie ↗</a></p>
     {% endif %}
   </section>
 

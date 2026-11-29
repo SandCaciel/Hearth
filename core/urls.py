@@ -29,10 +29,15 @@ urlpatterns = [
     path("tasks/<int:task_id>/status/", views.task_status_view, name="task_status"),
     path("tasks/<int:task_id>/delete/", views.task_delete_view, name="task_delete"),
 
+    path("budget/income/", views.update_income_view, name="update_income"),
     path("budget/transaction/create/", views.transaction_create_view, name="transaction_create"),
+    path("budget/transaction/<int:tx_id>/delete/", views.transaction_delete_view, name="transaction_delete"),
     path("budget/category/create/", views.category_create_view, name="category_create"),
+    path("budget/category/<int:cat_id>/edit/", views.category_edit_view, name="category_edit"),
+    path("budget/category/<int:cat_id>/delete/", views.category_delete_view, name="category_delete"),
     path("budget/fund/create/", views.sinking_fund_create_view, name="sinking_fund_create"),
     path("budget/fund/<int:fund_id>/contribute/", views.sinking_fund_contribute_view, name="sinking_fund_contribute"),
+    path("budget/fund/<int:fund_id>/delete/", views.sinking_fund_delete_view, name="sinking_fund_delete"),
 
     # Mealie Actions
     path("meals/random/", views.meals_random_view, name="meals_random"),
@@ -53,6 +58,7 @@ urlpatterns = [
     # Preferences, Push, API Keys
     path("preferences/theme/", views.toggle_theme_view, name="toggle_theme"),
     path("preferences/widgets/", views.update_widgets_view, name="update_widgets"),
+    path("preferences/mealie/", views.update_mealie_token_view, name="update_mealie_token"),
     path("preferences/notifications/", views.update_notifications_view, name="update_notifications"),
     path("preferences/notifications/test/", views.test_notification_view, name="test_notification"),
     path("preferences/api-keys/create/", views.create_api_key_view, name="create_api_key"),

@@ -138,11 +138,14 @@
         <section class="h-card rounded-2xl p-4 space-y-2.5">
           <div class="flex items-center justify-between">
             <span class="text-xs font-semibold uppercase tracking-wider h-muted">Tonight's Meal · Mealie</span>
-            <form method="post" action="{% url 'meals_random' %}">
-              {% csrf_token %}
-              <input type="hidden" name="next" value="/" />
-              <button type="submit" class="text-xs px-2.5 py-1 rounded-lg font-medium" style="background:var(--h-sky-soft);color:var(--h-sky);">🎲 Random</button>
-            </form>
+            <div class="flex items-center gap-2">
+              <a href="{{ mealie_meals.recipes_url }}" target="_blank" class="text-xs font-medium" style="color:var(--h-sky);">Recipes ↗</a>
+              <form method="post" action="{% url 'meals_random' %}">
+                {% csrf_token %}
+                <input type="hidden" name="next" value="/" />
+                <button type="submit" class="text-xs px-2.5 py-1 rounded-lg font-medium" style="background:var(--h-sky-soft);color:var(--h-sky);">🎲 Random</button>
+              </form>
+            </div>
           </div>
           {% if mealie_meals.today %}
             <div class="flex items-center justify-between gap-3">
@@ -150,27 +153,35 @@
                 <div class="text-sm font-semibold">{{ mealie_meals.today.title }}</div>
                 <div class="text-xs h-muted mt-0.5">{{ mealie_meals.today.total_time|default:"Scheduled Today" }}</div>
               </div>
-              <a href="{{ mealie_meals.today.url }}" target="_blank" class="text-xs font-medium" style="color:var(--h-sky);">Open Mealie ↗</a>
+              <a href="{{ mealie_meals.today.url }}" target="_blank" class="text-xs font-medium" style="color:var(--h-sky);">Open Recipe ↗</a>
             </div>
           {% else %}
-            <p class="text-xs h-muted">No meal scheduled for today in Mealie. <a href="{% url 'meals' %}" class="underline" style="color:var(--h-sky);">Spin a recipe</a></p>
+            <p class="text-xs h-muted">No meal scheduled today. <a href="{% url 'meals' %}" class="underline" style="color:var(--h-sky);">Spin a recipe</a> · <a href="{{ mealie_meals.planner_url }}" target="_blank" class="underline" style="color:var(--h-sky);">Open Planner ↗</a></p>
           {% endif %}
         </section>
 
         {% elif w.id == 'shopping' %}
         <section class="h-card rounded-2xl p-4 space-y-2.5">
-          <div class="flex items-center justify-between">
+          <div class="flex items-center justify-between gap-2">
             <span class="text-xs font-semibold uppercase tracking-wider h-muted">Shopping List · Mealie</span>
-            <a href="{% url 'meals' %}" class="text-xs font-medium" style="color:var(--h-emerald);">Open List →</a>
+            <div class="flex items-center gap-2 text-xs font-medium">
+              <a href="{{ mealie_shop.create_list_url }}" target="_blank" style="color:var(--h-sky);">+ New List ↗</a>
+              <a href="{% url 'meals' %}" style="color:var(--h-emerald);">Open →</a>
+            </div>
           </div>
-          {% if mealie_shop.items %}
+          {% if mealie_shop.needs_household_token %}
+            <p class="text-xs h-muted">Link {{ active_household.name }}'s Mealie API token in <a href="{% url 'settings' %}#mealie" class="underline" style="color:var(--h-amber);">Settings</a> or <a href="{{ mealie_shop.create_list_url }}" target="_blank" class="underline" style="color:var(--h-sky);">open Mealie ↗</a>.</p>
+          {% elif mealie_shop.items %}
+            <div class="flex items-center justify-between text-xs h-muted">
+              <a href="{{ mealie_shop.list_url }}" target="_blank" class="hover:underline" style="color:var(--h-sky);">{{ mealie_shop.list_name }} ↗</a>
+            </div>
             <div class="flex flex-wrap gap-1.5">
               {% for it in mealie_shop.items|slice:":6" %}
               <span class="text-xs px-2.5 py-1 rounded-lg h-card-alt {% if it.checked %}line-through opacity-50{% endif %}">{{ it.display }}</span>
               {% endfor %}
             </div>
           {% else %}
-            <p class="text-xs h-muted">Shopping list items from Mealie appear here when connected.</p>
+            <p class="text-xs h-muted">No shopping list items yet. <a href="{{ mealie_shop.create_list_url }}" target="_blank" class="underline" style="color:var(--h-sky);">Create a list in Mealie ↗</a></p>
           {% endif %}
         </section>
 

@@ -38,6 +38,7 @@ from core.services.google_calendar import (
 )
 from core.services.mealie_service import (
     get_random_recipe,
+    get_recent_recipes,
     get_shopping_lists,
     get_today_and_week_meals,
     toggle_shopping_item,
@@ -483,6 +484,21 @@ def budget_view(request: HttpRequest) -> HttpResponse:
 
 @login_required
 @require_POST
+def update_income_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    income = _decimal_or_none(request.POST.get("monthly_income"))
+    if income is None:
+        messages.error(request, "Please enter a valid non-negative monthly income.")
+    else:
+        hh.monthly_income = income
+        hh.save(update_fields=["monthly_income"])
+        messages.success(request, f"Updated {hh.name} monthly income to ${income}.")
+    period = request.POST.get("period", "M")
+    return redirect(f"{reverse('budget')}?tab=overview&period={period}")
+
+
+@login_required
+@require_POST
 def transaction_create_view(request: HttpRequest) -> HttpResponse:
     hh = request.active_household
     merchant = request.POST.get("merchant", "").strip()
@@ -509,18 +525,61 @@ def transaction_create_view(request: HttpRequest) -> HttpResponse:
 
 @login_required
 @require_POST
+def transaction_delete_view(request: HttpRequest, tx_id: int) -> HttpResponse:
+    hh = request.active_household
+    tx = get_object_or_404(Transaction, household=hh, id=tx_id)
+    tx.delete()
+    messages.info(request, "Transaction deleted.")
+    return redirect(reverse("budget") + "?tab=ledger")
+
+
+@login_required
+@require_POST
 def category_create_view(request: HttpRequest) -> HttpResponse:
     hh = request.active_household
     name = request.POST.get("name", "").strip()
     cap = _decimal_or_none(request.POST.get("monthly_cap")) or Decimal("250.00")
+    annual = _decimal_or_none(request.POST.get("annual_cap"))
     color = request.POST.get("color", "#F59E0B")
+    mealie_linked = request.POST.get("mealie_linked") == "on"
     if name:
         BudgetCategory.objects.update_or_create(
             household=hh,
             name=name[:100],
-            defaults={"monthly_cap": cap, "color": color},
+            defaults={"monthly_cap": cap, "annual_cap": annual, "color": color, "mealie_linked": mealie_linked},
         )
         messages.success(request, f"Saved category '{name}'.")
+    return redirect(reverse("budget") + "?tab=categories")
+
+
+@login_required
+@require_POST
+def category_edit_view(request: HttpRequest, cat_id: int) -> HttpResponse:
+    hh = request.active_household
+    cat = get_object_or_404(BudgetCategory, household=hh, id=cat_id)
+    name = request.POST.get("name", "").strip()
+    if name:
+        cat.name = name[:100]
+    cap = _decimal_or_none(request.POST.get("monthly_cap"))
+    if cap is not None:
+        cat.monthly_cap = cap
+    cat.annual_cap = _decimal_or_none(request.POST.get("annual_cap"))
+    color = request.POST.get("color", "").strip()
+    if color:
+        cat.color = color[:16]
+    cat.mealie_linked = request.POST.get("mealie_linked") == "on"
+    cat.save()
+    messages.success(request, f"Updated '{cat.name}'.")
+    return redirect(reverse("budget") + "?tab=categories")
+
+
+@login_required
+@require_POST
+def category_delete_view(request: HttpRequest, cat_id: int) -> HttpResponse:
+    hh = request.active_household
+    cat = get_object_or_404(BudgetCategory, household=hh, id=cat_id)
+    cat.delete()
+    messages.info(request, "Category deleted.")
     return redirect(reverse("budget") + "?tab=categories")
 
 
@@ -557,10 +616,21 @@ def sinking_fund_contribute_view(request: HttpRequest, fund_id: int) -> HttpResp
 
 
 @login_required
+@require_POST
+def sinking_fund_delete_view(request: HttpRequest, fund_id: int) -> HttpResponse:
+    hh = request.active_household
+    sf = get_object_or_404(SinkingFund, household=hh, id=fund_id)
+    sf.delete()
+    messages.info(request, "Sinking fund deleted.")
+    return redirect(reverse("budget") + "?tab=funds")
+
+
+@login_required
 def meals_view(request: HttpRequest) -> HttpResponse:
     hh = request.active_household
     meals = get_today_and_week_meals(hh)
     shopping = get_shopping_lists(hh)
+    recent_recipes = get_recent_recipes(hh, limit=6)
     random_pick = request.session.pop("mealie_random_pick", None)
     return render(
         request,
@@ -569,6 +639,7 @@ def meals_view(request: HttpRequest) -> HttpResponse:
             "active_tab": "meals",
             "meals": meals,
             "shopping": shopping,
+            "recent_recipes": recent_recipes,
             "random_pick": random_pick,
             "mealie_url": settings.MEALIE_BASE_URL,
         },
@@ -768,6 +839,8 @@ def settings_view(request: HttpRequest) -> HttpResponse:
     api_keys = list(hh.api_keys.filter(user=request.user).order_by("-created_at"))
     new_raw_key = request.session.pop("new_raw_api_key", None)
 
+    gcal_cid = settings.GOOGLE_CALENDAR_CLIENT_ID or ""
+    gcal_cid_hint = f"{gcal_cid[:16]}…" if len(gcal_cid) > 16 else gcal_cid
     return render(
         request,
         "core/settings.html",
@@ -776,7 +849,10 @@ def settings_view(request: HttpRequest) -> HttpResponse:
             "prefs": prefs,
             "gcal_conn": gcal_conn,
             "gcal_configured": bool(settings.GOOGLE_CALENDAR_CLIENT_ID and settings.GOOGLE_CALENDAR_CLIENT_SECRET),
+            "gcal_client_id_hint": gcal_cid_hint,
             "gcal_redirect_uri": f"{settings.BASE_URL}{reverse('google_calendar_callback')}",
+            "mealie_url": settings.MEALIE_BASE_URL,
+            "mealie_tokens_url": f"{settings.MEALIE_BASE_URL}/user/profile/api-tokens",
             "vapid_public_key": vapid_pub,
             "members": members,
             "api_keys": api_keys,
@@ -808,6 +884,27 @@ def update_widgets_view(request: HttpRequest) -> HttpResponse:
     prefs.save(update_fields=["widgets_json"])
     messages.success(request, "Dashboard widgets updated.")
     return redirect(request.POST.get("next") or "home")
+
+
+@login_required
+@require_POST
+def update_mealie_token_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    if request.POST.get("clear") == "1":
+        hh.mealie_api_token = ""
+        hh.save(update_fields=["mealie_api_token"])
+        messages.info(request, f"Cleared custom Mealie token for {hh.name}.")
+        return redirect("settings")
+
+    token = request.POST.get("mealie_api_token", "").strip()
+    slug = request.POST.get("mealie_household_slug", "").strip()
+    if slug:
+        hh.mealie_household_slug = slug[:120]
+    if token:
+        hh.mealie_api_token = token[:512]
+    hh.save(update_fields=["mealie_api_token", "mealie_household_slug"])
+    messages.success(request, f"Saved Mealie settings for {hh.name}.")
+    return redirect("settings")
 
 
 @login_required

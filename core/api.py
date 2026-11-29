@@ -134,12 +134,27 @@ class TaskCompleteIn(Schema):
     log_to_budget: bool = False
 
 
+class HouseholdPatch(Schema):
+    name: Optional[str] = None
+    currency: Optional[str] = None
+    timezone: Optional[str] = None
+    monthly_income: Optional[Decimal] = None
+
+
 class CategoryIn(Schema):
     name: str
     monthly_cap: Decimal = Decimal("250.00")
     annual_cap: Optional[Decimal] = None
     color: str = "#F59E0B"
     mealie_linked: bool = False
+
+
+class CategoryPatch(Schema):
+    name: Optional[str] = None
+    monthly_cap: Optional[Decimal] = None
+    annual_cap: Optional[Decimal] = None
+    color: Optional[str] = None
+    mealie_linked: Optional[bool] = None
 
 
 class TransactionIn(Schema):
@@ -239,9 +254,26 @@ def get_household(request):
         "name": hh.name,
         "currency": hh.currency,
         "timezone": hh.timezone,
+        "monthly_income": float(hh.monthly_income),
         "authentik_group": hh.authentik_group,
         "enable_traffic_cameras": hh.enable_traffic_cameras,
         "members": members,
+    }
+
+
+@api.patch("/household", auth=SessionOrBearerAuth())
+def patch_household(request, payload: HouseholdPatch):
+    _, hh = _resolve_context(request, require_write=True)
+    for field, val in payload.dict(exclude_unset=True).items():
+        setattr(hh, field, val)
+    hh.save()
+    return {
+        "id": hh.id,
+        "slug": hh.slug,
+        "name": hh.name,
+        "currency": hh.currency,
+        "timezone": hh.timezone,
+        "monthly_income": float(hh.monthly_income),
     }
 
 
@@ -414,6 +446,35 @@ def create_category(request, payload: CategoryIn):
         },
     )
     return {"id": cat.id, "name": cat.name, "monthly_cap": float(cat.monthly_cap)}
+
+
+@api.patch("/categories/{cat_id}", auth=SessionOrBearerAuth())
+def update_category(request, cat_id: int, payload: CategoryPatch):
+    _, hh = _resolve_context(request, require_write=True)
+    cat = BudgetCategory.objects.filter(household=hh, id=cat_id).first()
+    if not cat:
+        raise HttpError(404, "Category not found")
+    for field, val in payload.dict(exclude_unset=True).items():
+        setattr(cat, field, val)
+    cat.save()
+    return {
+        "id": cat.id,
+        "name": cat.name,
+        "monthly_cap": float(cat.monthly_cap),
+        "annual_cap": float(cat.annual_cap) if cat.annual_cap is not None else None,
+        "color": cat.color,
+        "mealie_linked": cat.mealie_linked,
+    }
+
+
+@api.delete("/categories/{cat_id}", auth=SessionOrBearerAuth())
+def delete_category(request, cat_id: int):
+    _, hh = _resolve_context(request, require_write=True)
+    cat = BudgetCategory.objects.filter(household=hh, id=cat_id).first()
+    if not cat:
+        raise HttpError(404, "Category not found")
+    cat.delete()
+    return {"deleted": True}
 
 
 @api.get("/transactions", auth=SessionOrBearerAuth())

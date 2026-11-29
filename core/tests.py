@@ -275,3 +275,70 @@ class HearthTestSuite(TestCase):
         self.assertEqual(samuel.oidc_sub, "sub-samuel-6")
         self.assertEqual(mem.role, HouseholdMembership.ROLE_ADMIN)
 
+    def test_income_and_category_editing(self):
+        c = Client()
+        c.force_login(self.user_a)
+        r_inc = c.post(reverse("update_income"), {"monthly_income": "6150.50", "period": "M"})
+        self.assertEqual(r_inc.status_code, 302)
+        self.sanderson.refresh_from_db()
+        self.assertEqual(self.sanderson.monthly_income, Decimal("6150.50"))
+
+        cat = BudgetCategory.objects.get(household=self.sanderson, name="Groceries")
+        r_edit = c.post(
+            reverse("category_edit", args=[cat.id]),
+            {"name": "Food & Groceries", "monthly_cap": "650.00", "color": "#10B981", "mealie_linked": "on"},
+        )
+        self.assertEqual(r_edit.status_code, 302)
+        cat.refresh_from_db()
+        self.assertEqual(cat.name, "Food & Groceries")
+        self.assertEqual(cat.monthly_cap, Decimal("650.00"))
+        self.assertTrue(cat.mealie_linked)
+
+        r_del = c.post(reverse("category_delete", args=[cat.id]))
+        self.assertEqual(r_del.status_code, 302)
+        self.assertFalse(BudgetCategory.objects.filter(id=cat.id).exists())
+
+    @override_settings(MEALIE_BASE_URL="https://mealie.caciel.net", MEALIE_API_KEY="global-crab-tok")
+    @patch("core.services.mealie_service.httpx.Client")
+    def test_mealie_household_isolation_and_real_links(self, mock_httpx):
+        from core.services.mealie_service import _TOKEN_IDENTITY_CACHE, get_random_recipe, get_shopping_lists
+
+        _TOKEN_IDENTITY_CACHE.clear()
+        inst = MagicMock()
+        inst.__enter__.return_value = inst
+        inst.__exit__.return_value = False
+
+        def fake_get(url, headers=None, params=None):
+            resp = MagicMock()
+            resp.status_code = 200
+            if url.endswith("/api/users/self"):
+                resp.json.return_value = {"groupSlug": "default", "householdSlug": "crabshack"}
+            elif url.endswith("/api/households/shopping/lists"):
+                resp.json.return_value = {"items": [{"id": "list-1", "name": "Test"}]}
+            elif url.endswith("/api/households/shopping/lists/list-1"):
+                resp.json.return_value = {"id": "list-1", "name": "Test", "listItems": [{"id": "i1", "display": "Chicken", "checked": False}]}
+            elif url.endswith("/api/recipes"):
+                resp.json.return_value = {"items": [{"id": "r1", "name": "Tacos", "slug": "tacos"}]}
+            else:
+                resp.json.return_value = {}
+            return resp
+
+        inst.get.side_effect = fake_get
+        mock_httpx.return_value = inst
+
+        parks = Household.objects.get(slug="parks-household")
+        parks_shop = get_shopping_lists(parks)
+        self.assertFalse(parks_shop["connected"])
+        self.assertTrue(parks_shop["needs_household_token"])
+        self.assertEqual(parks_shop["items"], [])
+        self.assertEqual(parks_shop["create_list_url"], "https://mealie.caciel.net/household/shopping/lists")
+
+        crab_shop = get_shopping_lists(self.crabshack)
+        self.assertTrue(crab_shop["connected"])
+        self.assertEqual(crab_shop["list_url"], "https://mealie.caciel.net/household/shopping/lists/list-1")
+        self.assertEqual(len(crab_shop["items"]), 1)
+
+        rec = get_random_recipe(parks)
+        self.assertEqual(rec["url"], "https://mealie.caciel.net/g/default/r/tacos")
+
+
