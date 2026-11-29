@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}I-70 Traffic Cams{% endblock %}
+{% block content %}
+<div class="space-y-4">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <div>
+      <h1 class="text-lg font-semibold">{{ corridor }}</h1>
+      <p class="text-xs h-muted">Live MoDOT Gateway Guide HLS feeds for {{ active_household.name }}</p>
+    </div>
+    <form method="post" action="{% url 'traffic_refresh' %}">
+      {% csrf_token %}
+      <button type="submit" class="px-3 py-2 rounded-xl text-xs font-semibold" style="background:var(--h-sky-soft);color:var(--h-sky);">↻ Refresh MoDOT Feed</button>
+    </form>
+  </div>
+
+  <div class="grid sm:grid-cols-2 gap-4">
+    {% for cam in traffic_cameras %}
+    <div class="h-card rounded-2xl p-3 space-y-2">
+      <div class="flex items-center justify-between text-xs">
+        <span class="font-semibold truncate">{{ cam.name }}</span>
+        <span class="text-emerald-400 font-semibold flex-shrink-0">● LIVE</span>
+      </div>
+      <div class="rounded-xl overflow-hidden bg-black aspect-video border h-border">
+        <video class="w-full h-full object-cover modot-hls" data-stream="{{ cam.stream_url }}" controls autoplay muted playsinline></video>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+document.querySelectorAll('video.modot-hls').forEach((v) => {
+  initHlsVideo(v, v.dataset.stream);
+});
+</script>
+{% endblock %}

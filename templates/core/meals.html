@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}Meals{% endblock %}
+{% block content %}
+<div class="space-y-4" x-data="{ showTrip: false }">
+  <section class="h-card rounded-2xl p-4 space-y-3">
+    <div class="flex items-center justify-between">
+      <span class="text-xs font-semibold uppercase tracking-wider h-muted">Mealie Plan &amp; Randomizer</span>
+      <a href="{{ mealie_url }}" target="_blank" class="text-xs font-medium" style="color:var(--h-sky);">Open Mealie ↗</a>
+    </div>
+
+    {% if meals.today %}
+    <div class="h-card-alt rounded-xl p-3.5 flex items-center justify-between gap-2">
+      <div>
+        <div class="text-xs h-muted">Today's Scheduled Meal</div>
+        <div class="text-sm font-semibold mt-0.5">{{ meals.today.title }}</div>
+      </div>
+      <a href="{{ meals.today.url }}" target="_blank" class="text-xs px-3 py-1.5 rounded-lg" style="background:var(--h-sky-soft);color:var(--h-sky);">Recipe ↗</a>
+    </div>
+    {% endif %}
+
+    {% if random_pick %}
+    <div class="h-card-alt rounded-xl p-3.5 flex items-center justify-between gap-2" style="border-color:var(--h-amber);">
+      <div>
+        <div class="text-xs" style="color:var(--h-amber);">🎲 Random Mealie Pick</div>
+        <div class="text-sm font-semibold mt-0.5">{{ random_pick.name }}</div>
+      </div>
+      <a href="{{ random_pick.url }}" target="_blank" class="text-xs px-3 py-1.5 rounded-lg font-medium" style="background:var(--h-amber-soft);color:var(--h-amber);">View ↗</a>
+    </div>
+    {% endif %}
+
+    <form method="post" action="{% url 'meals_random' %}" class="flex gap-2">
+      {% csrf_token %}
+      <button type="submit" class="px-4 py-2 rounded-xl text-xs font-semibold" style="background:var(--h-sky-soft);color:var(--h-sky);border:1px solid var(--h-sky);">
+        🎲 Spin Random Mealie Recipe
+      </button>
+    </form>
+  </section>
+
+  <section class="h-card rounded-2xl p-4 space-y-3">
+    <div class="flex items-center justify-between">
+      <div>
+        <span class="text-xs font-semibold uppercase tracking-wider h-muted">Mealie Shopping List</span>
+        <div class="text-xs h-muted">{{ shopping.list_name|default:"Synced List" }}</div>
+      </div>
+      <button @click="showTrip = true" type="button" class="px-3 py-2 rounded-xl text-xs font-semibold text-white" style="background:var(--h-emerald);">
+        Finish Trip &amp; Log Receipt
+      </button>
+    </div>
+
+    {% if shopping.items %}
+      <div class="space-y-1.5">
+        {% for item in shopping.items %}
+        <form method="post" action="{% url 'meals_toggle_item' item.id %}">
+          {% csrf_token %}
+          <input type="hidden" name="checked" value="{% if item.checked %}0{% else %}1{% endif %}" />
+          <button type="submit" class="w-full text-left px-3 py-2 rounded-xl h-card-alt flex items-center gap-2.5 text-xs {% if item.checked %}opacity-50 line-through{% endif %}">
+            <span class="w-4 h-4 rounded-full border flex items-center justify-center" style="border-color:{% if item.checked %}var(--h-emerald){% else %}var(--h-muted){% endif %};background:{% if item.checked %}var(--h-emerald){% else %}transparent{% endif %};color:#fff;">
+              {% if item.checked %}✓{% endif %}
+            </span>
+            <span class="flex-1">{{ item.display }}</span>
+            <span class="h-muted">{{ item.label }}</span>
+          </button>
+        </form>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="text-xs h-muted">No items found or Mealie API key not configured yet. You can still log a grocery receipt directly to Budget above.</p>
+    {% endif %}
+  </section>
+
+  <!-- Finish Trip Modal -->
+  <div x-show="showTrip" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 bg-black/60" x-cloak>
+    <div @click.away="showTrip = false" class="w-full max-w-md h-card rounded-2xl p-4 space-y-3 shadow-2xl">
+      <div class="flex items-center justify-between"><h2 class="text-sm font-semibold">Log Grocery Receipt → Budget</h2><button @click="showTrip=false" type="button" class="h-muted">✕</button></div>
+      <form method="post" action="{% url 'meals_finish_trip' %}" class="space-y-2.5 text-xs">
+        {% csrf_token %}
+        <input name="store" type="text" required placeholder="Store (e.g., Trader Joe's, Schnucks)" class="w-full px-3 py-2 rounded-xl h-card-alt text-sm outline-none" />
+        <input name="total_amount" type="number" step="0.01" required placeholder="Receipt Total ($)" class="w-full px-3 py-2 rounded-xl h-card-alt text-sm tabular-nums outline-none" />
+        <button type="submit" class="w-full py-2.5 rounded-xl font-semibold text-white" style="background:var(--h-emerald);">Save to Groceries Budget</button>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}

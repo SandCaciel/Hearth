@@ -1,0 +1,261 @@
+{% extends "base.html" %}
+{% block title %}Tasks{% endblock %}
+{% block head_extra %}
+<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
+{% endblock %}
+{% block content %}
+<div class="space-y-4" x-data="{ showAdd: false, confirmTask: null }">
+
+  <!-- Top Controls -->
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <div class="grid grid-cols-3 rounded-xl p-1 h-card text-xs font-medium flex-1 max-w-sm">
+      <a href="?view=checklist&range={{ time_range }}" class="py-1.5 rounded-lg text-center" style="{% if view_mode == 'checklist' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">Checklist</a>
+      <a href="?view=kanban" class="py-1.5 rounded-lg text-center" style="{% if view_mode == 'kanban' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">Kanban</a>
+      <a href="?view=gantt" class="py-1.5 rounded-lg text-center" style="{% if view_mode == 'gantt' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">Year Gantt</a>
+    </div>
+    <button @click="showAdd = true" type="button" class="px-3.5 py-2 rounded-xl text-xs font-semibold" style="background:var(--h-amber);color:#111827;">+ Add Task</button>
+  </div>
+
+  {% if view_mode == 'checklist' %}
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="flex gap-1.5 text-xs">
+        <a href="?view=checklist&range=all" class="px-3 py-1 rounded-full border h-border" style="{% if time_range == 'all' %}background:var(--h-text);color:var(--h-bg);{% else %}background:var(--h-card);color:var(--h-muted);{% endif %}">All</a>
+        <a href="?view=checklist&range=today" class="px-3 py-1 rounded-full border h-border" style="{% if time_range == 'today' %}background:var(--h-text);color:var(--h-bg);{% else %}background:var(--h-card);color:var(--h-muted);{% endif %}">Today</a>
+        <a href="?view=checklist&range=week" class="px-3 py-1 rounded-full border h-border" style="{% if time_range == 'week' %}background:var(--h-text);color:var(--h-bg);{% else %}background:var(--h-card);color:var(--h-muted);{% endif %}">This Week</a>
+      </div>
+      <form method="get" class="flex gap-1.5">
+        <input type="hidden" name="view" value="checklist" />
+        <input type="hidden" name="range" value="{{ time_range }}" />
+        <input name="q" value="{{ query }}" placeholder="Search tasks..." class="px-3 py-1 rounded-xl h-card text-xs outline-none" />
+      </form>
+    </div>
+
+    {% for label, items in grouped.items %}
+      {% if items %}
+      <section class="space-y-2">
+        <div class="text-xs font-semibold uppercase tracking-wider {% if label == 'overdue' %}text-rose-400{% elif label == 'today' %}text-amber-400{% else %}h-muted{% endif %}">
+          {{ label }} ({{ items|length }})
+        </div>
+        <div class="h-card rounded-2xl divide-y h-border">
+          {% for t in items %}
+          <div class="p-3.5 flex items-start justify-between gap-3">
+            <div class="flex items-start gap-3 min-w-0 flex-1">
+              {% if t.is_completed %}
+                <form method="post" action="{% url 'task_complete' t.id %}">
+                  {% csrf_token %}
+                  <input type="hidden" name="reopen" value="1" />
+                  <button type="submit" class="mt-0.5 w-5 h-5 rounded-full flex items-center justify-center text-xs text-white" style="background:var(--h-emerald);">✓</button>
+                </form>
+              {% elif t.estimated_cost %}
+                <button type="button"
+                  @click="confirmTask = { id: {{ t.id }}, title: '{{ t.title|escapejs }}', est: '{{ t.estimated_cost }}' }"
+                  class="mt-0.5 w-5 h-5 rounded-full border-2 flex-shrink-0" style="border-color:var(--h-muted);"></button>
+              {% else %}
+                <form method="post" action="{% url 'task_complete' t.id %}">
+                  {% csrf_token %}
+                  <button type="submit" class="mt-0.5 w-5 h-5 rounded-full border-2 flex-shrink-0" style="border-color:var(--h-muted);"></button>
+                </form>
+              {% endif %}
+              <div class="min-w-0 flex-1">
+                <div class="text-sm font-medium {% if t.is_completed %}line-through opacity-55{% endif %}">{{ t.title }}</div>
+                <div class="flex flex-wrap items-center gap-1.5 mt-1 text-xs h-muted">
+                  {% if t.due_date %}<span>{{ t.due_date|date:"M d" }}{% if t.due_time %} · {{ t.due_time|time:"g:i A" }}{% endif %}</span>{% endif %}
+                  {% if t.budget_category %}<span class="px-1.5 py-0.5 rounded" style="background:{{ t.budget_category.color }}22;color:{{ t.budget_category.color }};">{{ t.budget_category.name }}</span>{% endif %}
+                  {% if t.estimated_cost %}<span class="tabular-nums font-medium" style="color:var(--h-text);">Est. ${{ t.estimated_cost }}</span>{% endif %}
+                  {% if t.rrule %}<span>↻ {{ t.get_rrule_display }}</span>{% endif %}
+                  {% if t.google_event_id %}<span class="px-1.5 py-0.5 rounded" style="background:var(--h-sky-soft);color:var(--h-sky);">GCal</span>{% endif %}
+                </div>
+              </div>
+            </div>
+            <form method="post" action="{% url 'task_delete' t.id %}" onsubmit="return confirm('Delete this task?')">
+              {% csrf_token %}
+              <button type="submit" class="text-xs h-muted hover:text-rose-400 px-1.5 py-1">✕</button>
+            </form>
+          </div>
+          {% endfor %}
+        </div>
+      </section>
+      {% endif %}
+    {% endfor %}
+
+  {% elif view_mode == 'kanban' %}
+    <div class="flex gap-3 overflow-x-auto pb-3 snap-x">
+      {% for col_id, col_label, col_items in kanban_cols %}
+      <div class="min-w-[270px] flex-1 snap-start h-card rounded-2xl p-3 flex flex-col gap-2.5">
+        <div class="flex items-center justify-between pb-1.5 border-b h-border text-xs font-semibold">
+          <span>{{ col_label }}</span>
+          <span class="h-muted tabular-nums">{{ col_items|length }}</span>
+        </div>
+        <div class="space-y-2 min-h-[140px] kanban-col" data-status="{{ col_id }}">
+          {% for t in col_items %}
+          <div class="h-card-alt rounded-xl p-3 space-y-1.5 cursor-grab" data-task-id="{{ t.id }}">
+            <div class="text-sm font-medium">{{ t.title }}</div>
+            <div class="flex flex-wrap items-center gap-1.5 text-xs h-muted">
+              {% if t.due_date %}<span>{{ t.due_date|date:"M d" }}</span>{% endif %}
+              {% if t.budget_category %}<span style="color:{{ t.budget_category.color }};">{{ t.budget_category.name }}</span>{% endif %}
+              {% if t.estimated_cost %}<span class="tabular-nums font-medium" style="color:var(--h-amber);">${{ t.estimated_cost }}</span>{% endif %}
+            </div>
+            <form method="post" action="{% url 'task_status' t.id %}" class="pt-1 flex gap-1">
+              {% csrf_token %}
+              <select name="status" onchange="this.form.submit()" class="text-[11px] px-2 py-0.5 rounded h-card outline-none">
+                {% for s_val, s_lbl in t.STATUS_CHOICES %}
+                <option value="{{ s_val }}" {% if t.status == s_val %}selected{% endif %}>{{ s_lbl }}</option>
+                {% endfor %}
+              </select>
+            </form>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+
+  {% else %}
+    <!-- Year Gantt Roadmap -->
+    <div class="h-card rounded-2xl p-4 overflow-x-auto">
+      <div class="min-w-[680px] space-y-2">
+        <div class="grid items-center text-xs h-muted border-b h-border pb-2" style="grid-template-columns: 200px repeat(12, minmax(36px, 1fr));">
+          <span class="font-semibold">Item / Project</span>
+          {% for m in months %}
+          <span class="text-center {% if m.num == current_month %}font-bold text-amber-400{% endif %}">{{ m.label }}</span>
+          {% endfor %}
+        </div>
+        {% for row in gantt_rows %}
+        <div class="grid items-center py-1" style="grid-template-columns: 200px 1fr;">
+          <div class="pr-2 text-xs truncate {% if row.task.is_completed %}line-through opacity-55{% endif %}">
+            {% if row.task.parent_id %}↳ {% endif %}{{ row.task.title }}
+          </div>
+          <div class="relative h-6 rounded-md overflow-hidden" style="background:var(--h-card-alt);">
+            <div class="absolute top-1 bottom-1 rounded-full px-2 flex items-center text-[11px] font-medium tabular-nums truncate"
+              style="left:{{ row.left_pct }}%;width:{{ row.width_pct }}%;background:{% if row.task.is_completed %}var(--h-emerald-soft){% else %}var(--h-amber-soft){% endif %};border:1px solid {% if row.task.is_completed %}var(--h-emerald){% else %}var(--h-amber){% endif %};color:{% if row.task.is_completed %}var(--h-emerald){% else %}var(--h-amber){% endif %};">
+              {% if row.task.estimated_cost %}${{ row.task.estimated_cost }}{% else %}{{ row.task.get_status_display }}{% endif %}
+            </div>
+          </div>
+        </div>
+        {% empty %}
+        <p class="text-xs h-muted py-4">Add tasks with dates to visualize them on the annual Gantt roadmap.</p>
+        {% endfor %}
+      </div>
+    </div>
+  {% endif %}
+
+  <!-- Quick Add Task Modal -->
+  <div x-show="showAdd" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 bg-black/60" x-cloak>
+    <div @click.away="showAdd = false" class="w-full max-w-md h-card rounded-2xl p-4 space-y-3 shadow-2xl">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-semibold">New Task / Bill / Project Item</h2>
+        <button @click="showAdd = false" type="button" class="h-muted text-sm">✕</button>
+      </div>
+      <form method="post" action="{% url 'task_create' %}" class="space-y-2.5 text-xs">
+        {% csrf_token %}
+        <input name="title" type="text" required placeholder="e.g., Schedule oil change, Pay water bill..." class="w-full px-3 py-2 rounded-xl h-card-alt text-sm outline-none" />
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="h-muted block mb-1">Due Date</label>
+            <input name="due_date" type="date" value="{{ today_iso }}" class="w-full px-2.5 py-2 rounded-xl h-card-alt outline-none" />
+          </div>
+          <div>
+            <label class="h-muted block mb-1">Time (optional)</label>
+            <input name="due_time" type="time" class="w-full px-2.5 py-2 rounded-xl h-card-alt outline-none" />
+          </div>
+          <div>
+            <label class="h-muted block mb-1">Category</label>
+            <select name="budget_category_id" class="w-full px-2.5 py-2 rounded-xl h-card-alt outline-none">
+              <option value="">None</option>
+              {% for cat in categories %}
+              <option value="{{ cat.id }}">{{ cat.name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div>
+            <label class="h-muted block mb-1">Est. Cost ($)</label>
+            <input name="estimated_cost" type="number" step="0.01" placeholder="0.00" class="w-full px-2.5 py-2 rounded-xl h-card-alt tabular-nums outline-none" />
+          </div>
+          <div>
+            <label class="h-muted block mb-1">Repeat</label>
+            <select name="rrule" class="w-full px-2.5 py-2 rounded-xl h-card-alt outline-none">
+              <option value="">One-time</option>
+              <option value="daily">Daily</option>
+              <option value="weekly">Weekly</option>
+              <option value="biweekly">Every 2 Weeks</option>
+              <option value="monthly">Monthly</option>
+              <option value="quarterly">Every 3 Months</option>
+              <option value="semiannual">Every 6 Months</option>
+              <option value="yearly">Yearly</option>
+            </select>
+          </div>
+          <div>
+            <label class="h-muted block mb-1">Parent Project</label>
+            <select name="parent_id" class="w-full px-2.5 py-2 rounded-xl h-card-alt outline-none">
+              <option value="">Top-level item</option>
+              {% for p in parents %}
+              <option value="{{ p.id }}">{{ p.title }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+        <label class="flex items-center gap-2 pt-1 cursor-pointer">
+          <input type="checkbox" name="sync_to_google_calendar" checked class="accent-amber-500" />
+          <span>Sync this task to Google Calendar (when connected)</span>
+        </label>
+        <button type="submit" class="w-full py-2.5 rounded-xl font-semibold" style="background:var(--h-amber);color:#111827;">Create Task</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Cost-Confirm Modal -->
+  <div x-show="confirmTask" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 bg-black/60" x-cloak>
+    <div @click.away="confirmTask = null" class="w-full max-w-md h-card rounded-2xl p-4 space-y-3 shadow-2xl">
+      <div class="text-sm font-semibold">Complete: <span x-text="confirmTask?.title"></span></div>
+      <form method="post" :action="`/tasks/${confirmTask?.id}/complete/`" class="space-y-3 text-xs">
+        {% csrf_token %}
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="h-muted block mb-1">Actual Cost ($)</label>
+            <input name="actual_cost" type="number" step="0.01" :value="confirmTask?.est" class="w-full px-3 py-2 rounded-xl h-card-alt text-sm font-semibold tabular-nums outline-none" />
+          </div>
+          <div>
+            <label class="h-muted block mb-1">Category</label>
+            <select name="budget_category_id" class="w-full px-2.5 py-2 rounded-xl h-card-alt outline-none">
+              {% for cat in categories %}
+              <option value="{{ cat.id }}">{{ cat.name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <button type="submit" name="log_to_budget" value="1" class="py-2.5 rounded-xl font-semibold" style="background:var(--h-amber);color:#111827;">Log to Budget</button>
+          <button type="submit" name="log_to_budget" value="0" class="py-2.5 rounded-xl font-medium h-card-alt">Skip Expense</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+document.querySelectorAll('.kanban-col').forEach((col) => {
+  if (!window.Sortable) return;
+  new Sortable(col, {
+    group: 'hearth-kanban',
+    animation: 150,
+    onEnd: (evt) => {
+      const taskId = evt.item.dataset.taskId;
+      const newStatus = evt.to.dataset.status;
+      if (!taskId || !newStatus) return;
+      const body = new URLSearchParams({ status: newStatus });
+      fetch(`/tasks/${taskId}/status/`, {
+        method: 'POST',
+        headers: {
+          'X-CSRFToken': '{{ csrf_token }}',
+          'HX-Request': 'true',
+          'Content-Type': 'application/x-www-form-urlencoded'
+        },
+        body
+      });
+    }
+  });
+});
+</script>
+{% endblock %}

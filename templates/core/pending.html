@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Pending Approval{% endblock %}
+{% block content %}
+<div class="min-h-[70vh] flex items-center justify-center">
+  <div class="w-full max-w-md h-card rounded-2xl p-6 space-y-3 text-center">
+    <h1 class="text-lg font-semibold">Account Pending Household Assignment</h1>
+    <p class="text-xs h-muted">Your account is signed in, but no Authentik <code>users</code> or <code>household:*</code> group was assigned yet. Ask Caleb to add your household group in Authentik, then sign in again.</p>
+    <a href="{% url 'logout' %}" class="inline-block px-4 py-2 rounded-xl text-xs font-semibold h-card-alt">Sign Out</a>
+  </div>
+</div>
+{% endblock %}

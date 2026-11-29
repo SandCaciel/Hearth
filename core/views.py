@@ -1,0 +1,862 @@
+"""Hearth Django views for PWA shell, OIDC auth, tasks, budget, Mealie, Google Calendar, traffic cams, and settings."""
+from __future__ import annotations
+
+import json
+import secrets
+from datetime import date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
+
+from django.conf import settings
+from django.contrib import messages
+from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth.decorators import login_required
+from django.http import HttpRequest, HttpResponse, JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils import timezone
+from django.views.decorators.http import require_POST
+
+from core.models import (
+    BudgetCategory,
+    CalendarEvent,
+    GoogleCalendarConnection,
+    HouseholdMembership,
+    SinkingFund,
+    Transaction,
+    WorkItem,
+    ensure_user_dashboard_prefs,
+    generate_api_key_token,
+    seed_household_defaults,
+)
+from core.services.budget_service import compute_budget_overview
+from core.services.google_calendar import (
+    build_google_calendar_auth_url,
+    delete_work_item_from_google,
+    exchange_google_calendar_code,
+    pull_google_events,
+    push_work_item_to_google,
+)
+from core.services.mealie_service import (
+    get_random_recipe,
+    get_shopping_lists,
+    get_today_and_week_meals,
+    toggle_shopping_item,
+)
+from core.services.notifications import get_or_create_vapid_keys, send_household_alert
+from core.services.oidc_service import build_oidc_authorize_url, exchange_code_and_login
+from core.services.recurrence import complete_work_item
+from core.services.traffic_cameras import WENTZVILLE_FORISTELL_CAMERAS, refresh_modot_corridor_cameras
+
+
+def _decimal_or_none(val: str | None) -> Decimal | None:
+    if not val or not str(val).strip():
+        return None
+    try:
+        d = Decimal(str(val).strip())
+        return d if d >= 0 else None
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _date_or_none(val: str | None) -> date | None:
+    if not val or not str(val).strip():
+        return None
+    try:
+        return date.fromisoformat(str(val).strip())
+    except ValueError:
+        return None
+
+
+# ---------------------------------------------------------------------------
+# PWA Manifest & Service Worker
+# ---------------------------------------------------------------------------
+def pwa_manifest(request: HttpRequest) -> JsonResponse:
+    return JsonResponse(
+        {
+            "name": "Hearth — Household Hub",
+            "short_name": "Hearth",
+            "description": "All-in-one household tasks, hybrid budgeting, Mealie meals, Google Calendar & traffic.",
+            "start_url": "/",
+            "display": "standalone",
+            "background_color": "#0E1116",
+            "theme_color": "#0E1116",
+            "icons": [
+                {
+                    "src": "/static/icons/hearth-192.svg",
+                    "sizes": "192x192",
+                    "type": "image/svg+xml",
+                    "purpose": "any",
+                },
+                {
+                    "src": "/static/icons/hearth-512.svg",
+                    "sizes": "512x512",
+                    "type": "image/svg+xml",
+                    "purpose": "any maskable",
+                },
+            ],
+        }
+    )
+
+
+def service_worker(request: HttpRequest) -> HttpResponse:
+    js = """
+self.addEventListener('install', (event) => {
+  self.skipWaiting();
+});
+self.addEventListener('activate', (event) => {
+  event.waitUntil(self.clients.claim());
+});
+self.addEventListener('push', (event) => {
+  let data = { title: 'Hearth', body: 'You have an upcoming household reminder.', url: '/' };
+  try {
+    if (event.data) data = Object.assign(data, event.data.json());
+  } catch (e) {}
+  event.waitUntil(
+    self.registration.showNotification(data.title, {
+      body: data.body,
+      icon: '/static/icons/hearth-192.svg',
+      badge: '/static/icons/hearth-192.svg',
+      data: { url: data.url || '/' }
+    })
+  );
+});
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || '/';
+  event.waitUntil(
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      for (const client of list) {
+        if ('focus' in client) {
+          client.navigate(targetUrl);
+          return client.focus();
+        }
+      }
+      return clients.openWindow(targetUrl);
+    })
+  );
+});
+""".strip()
+    return HttpResponse(js, content_type="application/javascript")
+
+
+# ---------------------------------------------------------------------------
+# Auth & Multi-Household Switching
+# ---------------------------------------------------------------------------
+def login_view(request: HttpRequest) -> HttpResponse:
+    if request.user.is_authenticated:
+        return redirect("home")
+    if request.method == "POST" and settings.DEBUG:
+        username = request.POST.get("username", "").strip()
+        password = request.POST.get("password", "")
+        user = authenticate(request, username=username, password=password)
+        if user:
+            login(request, user)
+            return redirect("home")
+        messages.error(request, "Invalid credentials.")
+    return render(
+        request,
+        "core/login.html",
+        {
+            "oidc_configured": bool(settings.OIDC_ISSUER_URL and settings.OIDC_CLIENT_ID and settings.OIDC_CLIENT_SECRET),
+            "debug_mode": settings.DEBUG,
+        },
+    )
+
+
+def logout_view(request: HttpRequest) -> HttpResponse:
+    logout(request)
+    return redirect("login")
+
+
+def pending_approval_view(request: HttpRequest) -> HttpResponse:
+    if request.user.is_authenticated and (request.user.is_approved or request.user.is_superuser):
+        return redirect("home")
+    return render(request, "core/pending.html")
+
+
+def oidc_login_start(request: HttpRequest) -> HttpResponse:
+    if not (settings.OIDC_ISSUER_URL and settings.OIDC_CLIENT_ID and settings.OIDC_CLIENT_SECRET):
+        messages.error(request, "Authentik OIDC is not configured yet.")
+        return redirect("login")
+    state = secrets.token_urlsafe(24)
+    request.session["oidc_state"] = state
+    callback_url = f"{settings.BASE_URL}{reverse('oidc_callback')}"
+    try:
+        url = build_oidc_authorize_url(callback_url, state)
+        return redirect(url)
+    except Exception as exc:
+        messages.error(request, f"OIDC discovery failed: {exc}")
+        return redirect("login")
+
+
+def oidc_login_callback(request: HttpRequest) -> HttpResponse:
+    state = request.GET.get("state")
+    code = request.GET.get("code")
+    expected = request.session.pop("oidc_state", None)
+    if not code or (expected and state != expected):
+        messages.error(request, "Invalid or expired login state.")
+        return redirect("login")
+
+    callback_url = f"{settings.BASE_URL}{reverse('oidc_callback')}"
+    try:
+        user, households = exchange_code_and_login(code, callback_url)
+    except Exception as exc:
+        messages.error(request, f"Authentik sign-in error: {exc}")
+        return redirect("login")
+
+    login(request, user)
+    if households:
+        request.session["active_household_slug"] = households[0].slug
+    if not user.is_approved and not user.is_superuser:
+        return redirect("pending_approval")
+    return redirect("home")
+
+
+@login_required
+def switch_household_view(request: HttpRequest, slug: str) -> HttpResponse:
+    membership = HouseholdMembership.objects.select_related("household").filter(
+        user=request.user, household__slug=slug
+    ).first()
+    if membership:
+        request.session["active_household_slug"] = membership.household.slug
+        seed_household_defaults(membership.household)
+    next_url = request.GET.get("next") or request.META.get("HTTP_REFERER") or reverse("home")
+    return redirect(next_url)
+
+
+# ---------------------------------------------------------------------------
+# Core 5 Tabs + Traffic View
+# ---------------------------------------------------------------------------
+@login_required
+def home_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    prefs = ensure_user_dashboard_prefs(request.user, hh)
+    budget = compute_budget_overview(hh, period="M")
+
+    open_tasks = list(
+        WorkItem.objects.filter(household=hh, completed_at__isnull=True)
+        .exclude(status=WorkItem.STATUS_DONE)
+        .select_related("budget_category")
+        .order_by("due_date", "-created_at")
+    )
+    focus_tasks = [t for t in open_tasks if t.bucket in ("overdue", "today")][:6]
+    due_today_count = len([t for t in open_tasks if t.bucket in ("overdue", "today")])
+
+    mealie_meals = get_today_and_week_meals(hh)
+    mealie_shop = get_shopping_lists(hh)
+    upcoming_events = list(
+        CalendarEvent.objects.filter(household=hh, start_at__gte=timezone.now() - timedelta(hours=6))
+        .order_by("start_at")[:5]
+    )
+    cams = hh.traffic_cameras_json or (WENTZVILLE_FORISTELL_CAMERAS if hh.enable_traffic_cameras else [])
+    categories = list(BudgetCategory.objects.filter(household=hh))
+
+    return render(
+        request,
+        "core/home.html",
+        {
+            "active_tab": "home",
+            "prefs": prefs,
+            "budget": budget,
+            "focus_tasks": focus_tasks,
+            "due_today_count": due_today_count,
+            "mealie_meals": mealie_meals,
+            "mealie_shop": mealie_shop,
+            "upcoming_events": upcoming_events,
+            "traffic_cameras": cams,
+            "categories": categories,
+            "today_iso": timezone.localdate().isoformat(),
+        },
+    )
+
+
+@login_required
+def tasks_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    view_mode = request.GET.get("view", "checklist")
+    if view_mode not in ("checklist", "kanban", "gantt"):
+        view_mode = "checklist"
+    time_range = request.GET.get("range", "all")
+    q = request.GET.get("q", "").strip().lower()
+
+    all_items = list(
+        WorkItem.objects.filter(household=hh)
+        .select_related("budget_category", "parent", "sinking_fund")
+        .order_by("due_date", "-created_at")
+    )
+    if q:
+        all_items = [t for t in all_items if q in t.title.lower() or q in t.notes.lower()]
+    if time_range == "today":
+        filtered = [t for t in all_items if t.bucket in ("overdue", "today")]
+    elif time_range == "week":
+        filtered = [t for t in all_items if t.bucket in ("overdue", "today", "week")]
+    else:
+        filtered = all_items
+
+    grouped = {
+        "overdue": [t for t in filtered if not t.is_completed and t.bucket == "overdue"],
+        "today": [t for t in filtered if not t.is_completed and t.bucket == "today"],
+        "week": [t for t in filtered if not t.is_completed and t.bucket == "week"],
+        "later": [t for t in filtered if not t.is_completed and t.bucket == "later"],
+        "done": [t for t in filtered if t.is_completed][:15],
+    }
+
+    kanban_cols = [
+        ("backlog", "Backlog", [t for t in filtered if t.status == WorkItem.STATUS_BACKLOG]),
+        ("todo", "To Do", [t for t in filtered if t.status == WorkItem.STATUS_TODO]),
+        ("in_progress", "In Progress", [t for t in filtered if t.status == WorkItem.STATUS_IN_PROGRESS]),
+        ("waiting", "Waiting", [t for t in filtered if t.status == WorkItem.STATUS_WAITING]),
+        ("done", "Done", [t for t in filtered if t.status == WorkItem.STATUS_DONE]),
+    ]
+
+    # Build 12-month Gantt data
+    today = timezone.localdate()
+    months = [{"num": m, "label": date(today.year, m, 1).strftime("%b")} for m in range(1, 13)]
+    gantt_rows = []
+    for t in filtered:
+        s = t.start_date or t.due_date or today
+        e = t.due_date or s
+        s_m = max(1, min(12, s.month if s.year == today.year else (1 if s.year < today.year else 12)))
+        e_m = max(s_m, min(12, e.month if e.year == today.year else (12 if e.year > today.year else 1)))
+        left_pct = round(((s_m - 1) / 12) * 100, 1)
+        width_pct = round(max(8.3, ((e_m - s_m + 1) / 12) * 100), 1)
+        gantt_rows.append({"task": t, "left_pct": left_pct, "width_pct": width_pct})
+
+    categories = list(BudgetCategory.objects.filter(household=hh))
+    parents = [t for t in all_items if t.parent_id is None and not t.is_completed]
+    sinking_funds = list(SinkingFund.objects.filter(household=hh))
+
+    return render(
+        request,
+        "core/tasks.html",
+        {
+            "active_tab": "tasks",
+            "view_mode": view_mode,
+            "time_range": time_range,
+            "query": request.GET.get("q", ""),
+            "grouped": grouped,
+            "kanban_cols": kanban_cols,
+            "months": months,
+            "current_month": today.month,
+            "gantt_rows": gantt_rows,
+            "categories": categories,
+            "parents": parents,
+            "sinking_funds": sinking_funds,
+            "today_iso": today.isoformat(),
+        },
+    )
+
+
+@login_required
+@require_POST
+def task_create_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    title = request.POST.get("title", "").strip()
+    if not title:
+        messages.error(request, "Task title is required.")
+        return redirect("tasks")
+
+    due_d = _date_or_none(request.POST.get("due_date"))
+    start_d = _date_or_none(request.POST.get("start_date")) or due_d
+    cat_id = request.POST.get("budget_category_id")
+    cat = BudgetCategory.objects.filter(household=hh, id=cat_id).first() if cat_id else None
+    sf_id = request.POST.get("sinking_fund_id")
+    sf = SinkingFund.objects.filter(household=hh, id=sf_id).first() if sf_id else None
+    parent_id = request.POST.get("parent_id")
+    parent = WorkItem.objects.filter(household=hh, id=parent_id).first() if parent_id else None
+
+    due_time_obj = None
+    due_time_raw = request.POST.get("due_time", "").strip()
+    if due_time_raw:
+        try:
+            due_time_obj = datetime.strptime(due_time_raw, "%H:%M").time()
+        except ValueError:
+            due_time_obj = None
+
+    wi = WorkItem.objects.create(
+        household=hh,
+        parent=parent,
+        title=title[:255],
+        notes=request.POST.get("notes", ""),
+        status=request.POST.get("status") or WorkItem.STATUS_TODO,
+        priority=request.POST.get("priority") or "normal",
+        start_date=start_d,
+        due_date=due_d,
+        due_time=due_time_obj,
+        rrule=request.POST.get("rrule", ""),
+        estimated_cost=_decimal_or_none(request.POST.get("estimated_cost")),
+        budget_category=cat,
+        sinking_fund=sf,
+        assignee=request.user,
+        sync_to_google_calendar=request.POST.get("sync_to_google_calendar") == "on",
+    )
+    if wi.sync_to_google_calendar and wi.due_date:
+        push_work_item_to_google(wi)
+
+    messages.success(request, f"Created '{wi.title}'.")
+    return redirect(request.POST.get("next") or "tasks")
+
+
+@login_required
+@require_POST
+def task_complete_view(request: HttpRequest, task_id: int) -> HttpResponse:
+    hh = request.active_household
+    wi = get_object_or_404(WorkItem, household=hh, id=task_id)
+
+    if wi.is_completed and request.POST.get("reopen") == "1":
+        wi.status = WorkItem.STATUS_TODO
+        wi.completed_at = None
+        wi.save(update_fields=["status", "completed_at"])
+        push_work_item_to_google(wi)
+        return redirect(request.POST.get("next") or "tasks")
+
+    log_budget = request.POST.get("log_to_budget") == "1"
+    actual_cost = _decimal_or_none(request.POST.get("actual_cost"))
+    cat_id = request.POST.get("budget_category_id")
+    cat = BudgetCategory.objects.filter(household=hh, id=cat_id).first() if cat_id else wi.budget_category
+
+    _, next_item, tx = complete_work_item(
+        wi,
+        actual_cost=actual_cost,
+        category=cat,
+        log_to_budget=log_budget,
+        actor=request.user,
+    )
+    msg = f"Completed '{wi.title}'."
+    if tx:
+        msg += f" Logged ${tx.amount} to Budget."
+    if next_item:
+        msg += f" Next scheduled for {next_item.due_date}."
+    messages.success(request, msg)
+    return redirect(request.POST.get("next") or "tasks")
+
+
+@login_required
+@require_POST
+def task_status_view(request: HttpRequest, task_id: int) -> HttpResponse:
+    hh = request.active_household
+    wi = get_object_or_404(WorkItem, household=hh, id=task_id)
+    new_status = request.POST.get("status", WorkItem.STATUS_TODO)
+    if new_status in dict(WorkItem.STATUS_CHOICES):
+        wi.status = new_status
+        wi.completed_at = timezone.now() if new_status == WorkItem.STATUS_DONE else None
+        wi.save(update_fields=["status", "completed_at"])
+        push_work_item_to_google(wi)
+    if request.headers.get("HX-Request"):
+        return HttpResponse(status=204)
+    return redirect(request.POST.get("next") or reverse("tasks") + "?view=kanban")
+
+
+@login_required
+@require_POST
+def task_delete_view(request: HttpRequest, task_id: int) -> HttpResponse:
+    hh = request.active_household
+    wi = get_object_or_404(WorkItem, household=hh, id=task_id)
+    delete_work_item_from_google(wi)
+    wi.delete()
+    messages.info(request, "Task deleted.")
+    return redirect("tasks")
+
+
+@login_required
+def budget_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    sub_tab = request.GET.get("tab", "overview")
+    if sub_tab not in ("overview", "categories", "ledger", "funds"):
+        sub_tab = "overview"
+    period = request.GET.get("period", "M").upper()
+    overview = compute_budget_overview(hh, period=period)
+    open_tasks = list(WorkItem.objects.filter(household=hh, completed_at__isnull=True))
+
+    return render(
+        request,
+        "core/budget.html",
+        {
+            "active_tab": "budget",
+            "sub_tab": sub_tab,
+            "budget": overview,
+            "open_tasks": open_tasks,
+            "today_iso": timezone.localdate().isoformat(),
+        },
+    )
+
+
+@login_required
+@require_POST
+def transaction_create_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    merchant = request.POST.get("merchant", "").strip()
+    amount = _decimal_or_none(request.POST.get("amount"))
+    if not merchant or amount is None or amount <= 0:
+        messages.error(request, "Merchant and positive amount are required.")
+        return redirect("budget")
+    cat_id = request.POST.get("category_id")
+    cat = BudgetCategory.objects.filter(household=hh, id=cat_id).first() if cat_id else None
+    tx_date = _date_or_none(request.POST.get("date")) or timezone.localdate()
+    Transaction.objects.create(
+        household=hh,
+        category=cat,
+        date=tx_date,
+        amount=amount,
+        merchant=merchant[:200],
+        source=Transaction.SOURCE_MANUAL,
+        notes=request.POST.get("notes", ""),
+        created_by=request.user,
+    )
+    messages.success(request, f"Logged ${amount} for {merchant}.")
+    return redirect("budget")
+
+
+@login_required
+@require_POST
+def category_create_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    name = request.POST.get("name", "").strip()
+    cap = _decimal_or_none(request.POST.get("monthly_cap")) or Decimal("250.00")
+    color = request.POST.get("color", "#F59E0B")
+    if name:
+        BudgetCategory.objects.update_or_create(
+            household=hh,
+            name=name[:100],
+            defaults={"monthly_cap": cap, "color": color},
+        )
+        messages.success(request, f"Saved category '{name}'.")
+    return redirect(reverse("budget") + "?tab=categories")
+
+
+@login_required
+@require_POST
+def sinking_fund_create_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    name = request.POST.get("name", "").strip()
+    target = _decimal_or_none(request.POST.get("target_amount"))
+    monthly = _decimal_or_none(request.POST.get("monthly_contribution")) or Decimal("50.00")
+    target_d = _date_or_none(request.POST.get("target_date"))
+    if name and target and target > 0:
+        SinkingFund.objects.create(
+            household=hh,
+            name=name[:120],
+            target_amount=target,
+            monthly_contribution=monthly,
+            target_date=target_d,
+        )
+        messages.success(request, f"Created sinking fund '{name}'.")
+    return redirect(reverse("budget") + "?tab=funds")
+
+
+@login_required
+@require_POST
+def sinking_fund_contribute_view(request: HttpRequest, fund_id: int) -> HttpResponse:
+    hh = request.active_household
+    sf = get_object_or_404(SinkingFund, household=hh, id=fund_id)
+    amt = _decimal_or_none(request.POST.get("amount")) or Decimal("50.00")
+    sf.current_balance = min(sf.target_amount, sf.current_balance + amt)
+    sf.save(update_fields=["current_balance"])
+    messages.success(request, f"Added ${amt} to '{sf.name}'.")
+    return redirect(reverse("budget") + "?tab=funds")
+
+
+@login_required
+def meals_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    meals = get_today_and_week_meals(hh)
+    shopping = get_shopping_lists(hh)
+    random_pick = request.session.pop("mealie_random_pick", None)
+    return render(
+        request,
+        "core/meals.html",
+        {
+            "active_tab": "meals",
+            "meals": meals,
+            "shopping": shopping,
+            "random_pick": random_pick,
+            "mealie_url": settings.MEALIE_BASE_URL,
+        },
+    )
+
+
+@login_required
+@require_POST
+def meals_random_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    tag = request.POST.get("tag", "").strip() or None
+    pick = get_random_recipe(hh, tag=tag)
+    if pick:
+        request.session["mealie_random_pick"] = pick
+        messages.success(request, f"Random Mealie pick: {pick['name']}")
+    else:
+        messages.warning(request, "Could not fetch a random recipe from Mealie (check MEALIE_API_KEY).")
+    return redirect(request.POST.get("next") or "meals")
+
+
+@login_required
+@require_POST
+def meals_toggle_item_view(request: HttpRequest, item_id: str) -> HttpResponse:
+    hh = request.active_household
+    checked = request.POST.get("checked") == "1"
+    toggle_shopping_item(hh, item_id, checked)
+    return redirect("meals")
+
+
+@login_required
+@require_POST
+def meals_finish_trip_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    store = request.POST.get("store", "").strip() or "Grocery Store"
+    total = _decimal_or_none(request.POST.get("total_amount"))
+    if total and total > 0:
+        groceries = BudgetCategory.objects.filter(household=hh, mealie_linked=True).first()
+        if not groceries:
+            groceries = BudgetCategory.objects.filter(household=hh, name__icontains="grocer").first()
+        Transaction.objects.create(
+            household=hh,
+            category=groceries,
+            date=timezone.localdate(),
+            amount=total,
+            merchant=f"{store} (Mealie Grocery Trip)",
+            source=Transaction.SOURCE_MEALIE,
+            created_by=request.user,
+        )
+        messages.success(request, f"Logged ${total} grocery trip at {store} to Budget.")
+    return redirect(request.POST.get("next") or "meals")
+
+
+# ---------------------------------------------------------------------------
+# Traffic Cameras (CrabShack & Optional Households)
+# ---------------------------------------------------------------------------
+@login_required
+def traffic_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    cams = hh.traffic_cameras_json or list(WENTZVILLE_FORISTELL_CAMERAS)
+    return render(
+        request,
+        "core/traffic.html",
+        {
+            "active_tab": "home",
+            "traffic_cameras": cams,
+            "corridor": "I-70 Wentzville ↔ Foristell (MoDOT)",
+        },
+    )
+
+
+@login_required
+@require_POST
+def traffic_toggle_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    hh.enable_traffic_cameras = not hh.enable_traffic_cameras
+    if hh.enable_traffic_cameras and not hh.traffic_cameras_json:
+        hh.traffic_cameras_json = list(WENTZVILLE_FORISTELL_CAMERAS)
+    hh.save(update_fields=["enable_traffic_cameras", "traffic_cameras_json"])
+    prefs = ensure_user_dashboard_prefs(request.user, hh)
+    for w in prefs.widgets_json:
+        if w.get("id") == "traffic":
+            w["enabled"] = hh.enable_traffic_cameras
+    prefs.save(update_fields=["widgets_json"])
+    return redirect("settings")
+
+
+@login_required
+@require_POST
+def traffic_refresh_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    cams = refresh_modot_corridor_cameras(hh)
+    messages.success(request, f"Refreshed {len(cams)} live MoDOT cameras (Wentzville ↔ Foristell).")
+    return redirect(request.POST.get("next") or "traffic")
+
+
+# ---------------------------------------------------------------------------
+# Google Calendar Two-Way OAuth & Sync
+# ---------------------------------------------------------------------------
+@login_required
+def google_calendar_connect(request: HttpRequest) -> HttpResponse:
+    if not (settings.GOOGLE_CALENDAR_CLIENT_ID and settings.GOOGLE_CALENDAR_CLIENT_SECRET):
+        messages.error(request, "GOOGLE_CALENDAR_CLIENT_ID/SECRET are not set in environment.")
+        return redirect("settings")
+    state = secrets.token_urlsafe(20)
+    request.session["gcal_state"] = state
+    redirect_uri = f"{settings.BASE_URL}{reverse('google_calendar_callback')}"
+    return redirect(build_google_calendar_auth_url(redirect_uri, state))
+
+
+@login_required
+def google_calendar_callback(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    state = request.GET.get("state")
+    code = request.GET.get("code")
+    expected = request.session.pop("gcal_state", None)
+    if not code or (expected and state != expected):
+        messages.error(request, "Google Calendar authorization canceled or invalid state.")
+        return redirect("settings")
+
+    redirect_uri = f"{settings.BASE_URL}{reverse('google_calendar_callback')}"
+    try:
+        tokens = exchange_google_calendar_code(code, redirect_uri)
+        expires_in = int(tokens.get("expires_in") or 3600)
+        conn, _ = GoogleCalendarConnection.objects.update_or_create(
+            user=request.user,
+            household=hh,
+            defaults={
+                "access_token": tokens.get("access_token", ""),
+                "refresh_token": tokens.get("refresh_token") or "",
+                "token_expires_at": timezone.now() + timedelta(seconds=expires_in),
+                "sync_enabled": True,
+            },
+        )
+        pulled = pull_google_events(conn)
+        messages.success(request, f"Google Calendar connected! Synced {pulled} event(s).")
+    except Exception as exc:
+        messages.error(request, f"Google Calendar connection failed: {exc}")
+    return redirect("settings")
+
+
+@login_required
+@require_POST
+def google_calendar_sync_now(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    pulled = 0
+    for conn in GoogleCalendarConnection.objects.filter(household=hh, sync_enabled=True):
+        try:
+            pulled += pull_google_events(conn)
+        except Exception as exc:
+            messages.warning(request, f"Calendar pull note: {exc}")
+    pushed = 0
+    for wi in WorkItem.objects.filter(household=hh, sync_to_google_calendar=True, due_date__isnull=False, google_event_id=""):
+        if push_work_item_to_google(wi):
+            pushed += 1
+    messages.success(request, f"Google Calendar synced: {pulled} pulled, {pushed} task(s) pushed.")
+    return redirect(request.POST.get("next") or "settings")
+
+
+@login_required
+@require_POST
+def google_calendar_save_ics(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    ics_url = request.POST.get("ics_feed_url", "").strip()
+    if ics_url:
+        conn, _ = GoogleCalendarConnection.objects.update_or_create(
+            user=request.user,
+            household=hh,
+            defaults={"ics_feed_url": ics_url, "sync_enabled": True, "calendar_name": "Google Calendar (ICS Feed)"},
+        )
+        try:
+            pulled = pull_google_events(conn)
+            messages.success(request, f"Saved ICS calendar feed and imported {pulled} events.")
+        except Exception as exc:
+            messages.error(request, f"Failed to import ICS feed: {exc}")
+    return redirect("settings")
+
+
+@login_required
+@require_POST
+def google_calendar_disconnect(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    GoogleCalendarConnection.objects.filter(user=request.user, household=hh).delete()
+    messages.info(request, "Google Calendar disconnected for this household.")
+    return redirect("settings")
+
+
+# ---------------------------------------------------------------------------
+# Settings, Notifications, Dashboard Prefs, API Keys
+# ---------------------------------------------------------------------------
+@login_required
+def settings_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    prefs = ensure_user_dashboard_prefs(request.user, hh)
+    gcal_conn = GoogleCalendarConnection.objects.filter(household=hh, user=request.user).first()
+    vapid_pub, _ = get_or_create_vapid_keys()
+    members = list(hh.memberships.select_related("user"))
+    api_keys = list(hh.api_keys.filter(user=request.user).order_by("-created_at"))
+    new_raw_key = request.session.pop("new_raw_api_key", None)
+
+    return render(
+        request,
+        "core/settings.html",
+        {
+            "active_tab": "more",
+            "prefs": prefs,
+            "gcal_conn": gcal_conn,
+            "gcal_configured": bool(settings.GOOGLE_CALENDAR_CLIENT_ID and settings.GOOGLE_CALENDAR_CLIENT_SECRET),
+            "gcal_redirect_uri": f"{settings.BASE_URL}{reverse('google_calendar_callback')}",
+            "vapid_public_key": vapid_pub,
+            "members": members,
+            "api_keys": api_keys,
+            "new_raw_key": new_raw_key,
+            "push_sub_count": request.user.push_subscriptions.filter(household=hh).count(),
+        },
+    )
+
+
+@login_required
+@require_POST
+def toggle_theme_view(request: HttpRequest) -> HttpResponse:
+    new_theme = request.POST.get("theme")
+    if new_theme not in ("dark", "light", "system"):
+        new_theme = "light" if request.user.theme_preference == "dark" else "dark"
+    request.user.theme_preference = new_theme
+    request.user.save(update_fields=["theme_preference"])
+    return redirect(request.POST.get("next") or request.META.get("HTTP_REFERER") or "home")
+
+
+@login_required
+@require_POST
+def update_widgets_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    prefs = ensure_user_dashboard_prefs(request.user, hh)
+    enabled_ids = set(request.POST.getlist("enabled_widgets"))
+    for w in prefs.widgets_json:
+        w["enabled"] = w["id"] in enabled_ids
+    prefs.save(update_fields=["widgets_json"])
+    messages.success(request, "Dashboard widgets updated.")
+    return redirect(request.POST.get("next") or "home")
+
+
+@login_required
+@require_POST
+def update_notifications_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    hh.discord_webhook_url = request.POST.get("discord_webhook_url", "").strip()
+    hh.save(update_fields=["discord_webhook_url"])
+    request.user.quiet_hours_start = request.POST.get("quiet_hours_start", "22:00")[:5]
+    request.user.quiet_hours_end = request.POST.get("quiet_hours_end", "07:30")[:5]
+    request.user.morning_brief_time = request.POST.get("morning_brief_time", "08:00")[:5]
+    request.user.save(update_fields=["quiet_hours_start", "quiet_hours_end", "morning_brief_time"])
+    messages.success(request, "Notification preferences saved.")
+    return redirect("settings")
+
+
+@login_required
+@require_POST
+def test_notification_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    res = send_household_alert(
+        hh,
+        title=f"Hearth · Test Alert ({hh.name})",
+        body="Lock-screen Web Push & Discord alerts are working!",
+        url="/settings/",
+    )
+    messages.success(
+        request,
+        f"Test alert sent (Web Push devices: {res['webpush']}, Discord: {res['discord']}).",
+    )
+    return redirect("settings")
+
+
+@login_required
+@require_POST
+def create_api_key_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    name = request.POST.get("name", "").strip() or "Local AI / Roko"
+    scope = request.POST.get("scope", "write")
+    _, raw_token = generate_api_key_token(request.user, hh, name=name, scope=scope)
+    request.session["new_raw_api_key"] = raw_token
+    messages.success(request, f"Created API key '{name}'. Copy it below—it won't be shown again.")
+    return redirect("settings")
+
+
+@login_required
+@require_POST
+def revoke_api_key_view(request: HttpRequest, key_id: int) -> HttpResponse:
+    hh = request.active_household
+    hh.api_keys.filter(user=request.user, id=key_id).delete()
+    messages.info(request, "API key revoked.")
+    return redirect("settings")

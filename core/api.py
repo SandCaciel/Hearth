@@ -1,0 +1,623 @@
+"""Hearth OpenAPI 3.1 REST API (Django Ninja) for local AI, Roko, OpenBot, and PWA clients."""
+from __future__ import annotations
+
+import hashlib
+from datetime import date, time as dt_time
+from decimal import Decimal
+from typing import Any, Optional
+
+from django.utils import timezone
+from ninja import NinjaAPI, Schema
+from ninja.errors import HttpError
+from ninja.security import HttpBearer
+
+from core.models import (
+    ApiKey,
+    BudgetCategory,
+    CalendarEvent,
+    GoogleCalendarConnection,
+    GroceryPriceLog,
+    Household,
+    PushSubscription,
+    SinkingFund,
+    Transaction,
+    WorkItem,
+)
+from core.services.budget_service import compute_budget_overview
+from core.services.google_calendar import (
+    delete_work_item_from_google,
+    pull_google_events,
+    push_work_item_to_google,
+)
+from core.services.mealie_service import (
+    get_random_recipe,
+    get_shopping_lists,
+    get_today_and_week_meals,
+    toggle_shopping_item,
+)
+from core.services.notifications import send_household_alert
+from core.services.recurrence import complete_work_item
+from core.services.traffic_cameras import WENTZVILLE_FORISTELL_CAMERAS, refresh_modot_corridor_cameras
+
+
+class HearthApiAuth(HttpBearer):
+    def authenticate(self, request, token: str):
+        if token:
+            key_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+            api_key = (
+                ApiKey.objects.select_related("user", "household")
+                .filter(key_hash=key_hash)
+                .first()
+            )
+            if api_key and (api_key.user.is_approved or api_key.user.is_superuser):
+                api_key.last_used_at = timezone.now()
+                api_key.save(update_fields=["last_used_at"])
+                request.api_user = api_key.user
+                request.api_household = api_key.household
+                request.api_scope = api_key.scope
+                return api_key
+        return None
+
+
+def _resolve_context(request, require_write: bool = False) -> tuple[Any, Household]:
+    if getattr(request, "api_household", None) is not None:
+        if require_write and getattr(request, "api_scope", "read") != "write":
+            raise HttpError(403, "API key is read-only")
+        return request.api_user, request.api_household
+    if request.user.is_authenticated and (request.user.is_approved or request.user.is_superuser):
+        hh = getattr(request, "active_household", None)
+        if hh:
+            return request.user, hh
+    raise HttpError(401, "Unauthorized")
+
+
+class SessionOrBearerAuth:
+    """Allow either Bearer `hrth_...` token or authenticated Django session."""
+
+    def __call__(self, request):
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.startswith("Bearer "):
+            token = auth_header[7:].strip()
+            res = HearthApiAuth().authenticate(request, token)
+            if res:
+                return res
+            return None
+        if request.user.is_authenticated and (request.user.is_approved or request.user.is_superuser):
+            if getattr(request, "active_household", None):
+                return request.user
+        return None
+
+
+api = NinjaAPI(
+    title="Hearth Household API",
+    version="1.0.0",
+    description="Multi-household productivity, hybrid budgeting, Mealie bridge, two-way Google Calendar, and MoDOT traffic API.",
+    urls_namespace="hearth_api_v1",
+)
+
+
+# ---------------------------------------------------------------------------
+# Schemas
+# ---------------------------------------------------------------------------
+class TaskIn(Schema):
+    title: str
+    notes: str = ""
+    status: str = WorkItem.STATUS_TODO
+    priority: str = "normal"
+    start_date: Optional[date] = None
+    due_date: Optional[date] = None
+    due_time: Optional[str] = None
+    rrule: str = ""
+    estimated_cost: Optional[Decimal] = None
+    budget_category_id: Optional[int] = None
+    sinking_fund_id: Optional[int] = None
+    parent_id: Optional[int] = None
+    sync_to_google_calendar: bool = True
+
+
+class TaskPatch(Schema):
+    title: Optional[str] = None
+    notes: Optional[str] = None
+    status: Optional[str] = None
+    priority: Optional[str] = None
+    start_date: Optional[date] = None
+    due_date: Optional[date] = None
+    rrule: Optional[str] = None
+    estimated_cost: Optional[Decimal] = None
+    budget_category_id: Optional[int] = None
+    sync_to_google_calendar: Optional[bool] = None
+
+
+class TaskCompleteIn(Schema):
+    actual_cost: Optional[Decimal] = None
+    budget_category_id: Optional[int] = None
+    log_to_budget: bool = False
+
+
+class CategoryIn(Schema):
+    name: str
+    monthly_cap: Decimal = Decimal("250.00")
+    annual_cap: Optional[Decimal] = None
+    color: str = "#F59E0B"
+    mealie_linked: bool = False
+
+
+class TransactionIn(Schema):
+    merchant: str
+    amount: Decimal
+    category_id: Optional[int] = None
+    sinking_fund_id: Optional[int] = None
+    date: Optional[date] = None
+    source: str = Transaction.SOURCE_MANUAL
+    notes: str = ""
+
+
+class SinkingFundIn(Schema):
+    name: str
+    target_amount: Decimal
+    current_balance: Decimal = Decimal("0.00")
+    monthly_contribution: Decimal = Decimal("50.00")
+    target_date: Optional[date] = None
+    linked_work_item_id: Optional[int] = None
+
+
+class ContributeIn(Schema):
+    amount: Decimal
+
+
+class ShoppingItemIn(Schema):
+    item_name: str
+    quantity: Decimal = Decimal("1.00")
+    unit_price: Optional[Decimal] = None
+    total_price: Decimal
+
+
+class ShoppingTripIn(Schema):
+    store: str = "Grocery Store"
+    total_amount: Decimal
+    clear_checked: bool = True
+    checked_item_ids: list[str] = []
+    items: list[ShoppingItemIn] = []
+
+
+class PushSubscribeIn(Schema):
+    endpoint: str
+    p256dh: str
+    auth: str
+    device_label: str = "Mobile PWA"
+
+
+def _serialize_task(t: WorkItem) -> dict[str, Any]:
+    return {
+        "id": t.id,
+        "household_id": t.household_id,
+        "parent_id": t.parent_id,
+        "title": t.title,
+        "notes": t.notes,
+        "status": t.status,
+        "priority": t.priority,
+        "bucket": t.bucket,
+        "start_date": t.start_date.isoformat() if t.start_date else None,
+        "due_date": t.due_date.isoformat() if t.due_date else None,
+        "due_time": t.due_time.strftime("%H:%M") if t.due_time else None,
+        "rrule": t.rrule,
+        "estimated_cost": float(t.estimated_cost) if t.estimated_cost is not None else None,
+        "actual_cost": float(t.actual_cost) if t.actual_cost is not None else None,
+        "budget_category_id": t.budget_category_id,
+        "budget_category_name": t.budget_category.name if t.budget_category else None,
+        "sinking_fund_id": t.sinking_fund_id,
+        "completed": t.is_completed,
+        "completed_at": t.completed_at.isoformat() if t.completed_at else None,
+        "sync_to_google_calendar": t.sync_to_google_calendar,
+        "google_event_id": t.google_event_id or None,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Endpoints
+# ---------------------------------------------------------------------------
+@api.get("/health", auth=None)
+def health(request):
+    return {"status": "ok", "service": "hearth"}
+
+
+@api.get("/household", auth=SessionOrBearerAuth())
+def get_household(request):
+    _, hh = _resolve_context(request)
+    members = [
+        {
+            "username": m.user.username,
+            "name": m.user.get_full_name() or m.user.username,
+            "initials": m.user.display_initials(),
+            "role": m.role,
+        }
+        for m in hh.memberships.select_related("user")
+    ]
+    return {
+        "id": hh.id,
+        "slug": hh.slug,
+        "name": hh.name,
+        "currency": hh.currency,
+        "timezone": hh.timezone,
+        "authentik_group": hh.authentik_group,
+        "enable_traffic_cameras": hh.enable_traffic_cameras,
+        "members": members,
+    }
+
+
+@api.get("/tasks", auth=SessionOrBearerAuth())
+def list_tasks(request, status: Optional[str] = None, include_done: bool = True):
+    _, hh = _resolve_context(request)
+    qs = WorkItem.objects.filter(household=hh).select_related("budget_category")
+    if status:
+        qs = qs.filter(status=status)
+    if not include_done:
+        qs = qs.exclude(status=WorkItem.STATUS_DONE)
+    return [_serialize_task(t) for t in qs]
+
+
+@api.post("/tasks", auth=SessionOrBearerAuth())
+def create_task(request, payload: TaskIn):
+    user, hh = _resolve_context(request, require_write=True)
+    cat = None
+    if payload.budget_category_id:
+        cat = BudgetCategory.objects.filter(household=hh, id=payload.budget_category_id).first()
+    sf = None
+    if payload.sinking_fund_id:
+        sf = SinkingFund.objects.filter(household=hh, id=payload.sinking_fund_id).first()
+    parent = None
+    if payload.parent_id:
+        parent = WorkItem.objects.filter(household=hh, id=payload.parent_id).first()
+    parsed_time = None
+    if payload.due_time:
+        try:
+            parts = payload.due_time.split(":")
+            parsed_time = dt_time(int(parts[0]), int(parts[1]))
+        except Exception:
+            parsed_time = None
+
+    item = WorkItem.objects.create(
+        household=hh,
+        parent=parent,
+        title=payload.title.strip(),
+        notes=payload.notes,
+        status=payload.status,
+        priority=payload.priority,
+        start_date=payload.start_date or payload.due_date,
+        due_date=payload.due_date,
+        due_time=parsed_time,
+        rrule=payload.rrule,
+        estimated_cost=payload.estimated_cost,
+        budget_category=cat,
+        sinking_fund=sf,
+        assignee=user,
+        sync_to_google_calendar=payload.sync_to_google_calendar,
+    )
+    push_work_item_to_google(item)
+    return _serialize_task(item)
+
+
+@api.patch("/tasks/{task_id}", auth=SessionOrBearerAuth())
+def update_task(request, task_id: int, payload: TaskPatch):
+    _, hh = _resolve_context(request, require_write=True)
+    item = WorkItem.objects.filter(household=hh, id=task_id).first()
+    if not item:
+        raise HttpError(404, "Task not found")
+    data = payload.dict(exclude_unset=True)
+    if "budget_category_id" in data:
+        cat_id = data.pop("budget_category_id")
+        item.budget_category = BudgetCategory.objects.filter(household=hh, id=cat_id).first() if cat_id else None
+    for field, val in data.items():
+        setattr(item, field, val)
+    if item.status == WorkItem.STATUS_DONE and not item.completed_at:
+        item.completed_at = timezone.now()
+    elif item.status != WorkItem.STATUS_DONE and item.completed_at:
+        item.completed_at = None
+    item.save()
+    push_work_item_to_google(item)
+    return _serialize_task(item)
+
+
+@api.post("/tasks/{task_id}/complete", auth=SessionOrBearerAuth())
+def api_complete_task(request, task_id: int, payload: TaskCompleteIn):
+    user, hh = _resolve_context(request, require_write=True)
+    item = WorkItem.objects.filter(household=hh, id=task_id).first()
+    if not item:
+        raise HttpError(404, "Task not found")
+    cat = item.budget_category
+    if payload.budget_category_id:
+        cat = BudgetCategory.objects.filter(household=hh, id=payload.budget_category_id).first()
+    done_item, next_item, tx = complete_work_item(
+        item,
+        actual_cost=payload.actual_cost,
+        category=cat,
+        log_to_budget=payload.log_to_budget,
+        actor=user,
+    )
+    return {
+        "completed_task": _serialize_task(done_item),
+        "next_recurring_task": _serialize_task(next_item) if next_item else None,
+        "transaction_id": tx.id if tx else None,
+    }
+
+
+@api.delete("/tasks/{task_id}", auth=SessionOrBearerAuth())
+def delete_task(request, task_id: int):
+    _, hh = _resolve_context(request, require_write=True)
+    item = WorkItem.objects.filter(household=hh, id=task_id).first()
+    if not item:
+        raise HttpError(404, "Task not found")
+    delete_work_item_from_google(item)
+    item.delete()
+    return {"deleted": True}
+
+
+@api.get("/budget/overview", auth=SessionOrBearerAuth())
+def budget_overview(request, period: str = "M"):
+    _, hh = _resolve_context(request)
+    ov = compute_budget_overview(hh, period=period)
+    return {
+        "period": ov["period"],
+        "period_label": ov["period_label"],
+        "period_elapsed_pct": ov["period_elapsed_pct"],
+        "income": float(ov["income"]),
+        "total_cap": float(ov["total_cap"]),
+        "total_spent": float(ov["total_spent"]),
+        "safe_to_spend": float(ov["safe_to_spend"]),
+        "pct_spent": ov["pct_spent"],
+        "on_track": ov["on_track"],
+        "upcoming_tasks_cost": float(ov["upcoming_tasks_cost"]),
+        "categories": [
+            {
+                "id": c["id"],
+                "name": c["name"],
+                "color": c["color"],
+                "mealie_linked": c["mealie_linked"],
+                "cap": float(c["cap"]),
+                "spent": float(c["spent"]),
+                "remaining": float(c["remaining"]),
+                "pct": c["pct"],
+                "over": c["over"],
+            }
+            for c in ov["categories"]
+        ],
+    }
+
+
+@api.get("/categories", auth=SessionOrBearerAuth())
+def list_categories(request):
+    _, hh = _resolve_context(request)
+    return [
+        {
+            "id": c.id,
+            "name": c.name,
+            "monthly_cap": float(c.monthly_cap),
+            "annual_cap": float(c.annual_cap) if c.annual_cap is not None else None,
+            "color": c.color,
+            "mealie_linked": c.mealie_linked,
+        }
+        for c in BudgetCategory.objects.filter(household=hh)
+    ]
+
+
+@api.post("/categories", auth=SessionOrBearerAuth())
+def create_category(request, payload: CategoryIn):
+    _, hh = _resolve_context(request, require_write=True)
+    cat, _ = BudgetCategory.objects.update_or_create(
+        household=hh,
+        name=payload.name.strip(),
+        defaults={
+            "monthly_cap": payload.monthly_cap,
+            "annual_cap": payload.annual_cap,
+            "color": payload.color,
+            "mealie_linked": payload.mealie_linked,
+        },
+    )
+    return {"id": cat.id, "name": cat.name, "monthly_cap": float(cat.monthly_cap)}
+
+
+@api.get("/transactions", auth=SessionOrBearerAuth())
+def list_transactions(request, limit: int = 50):
+    _, hh = _resolve_context(request)
+    qs = Transaction.objects.filter(household=hh).select_related("category")[: max(1, min(limit, 200))]
+    return [
+        {
+            "id": tx.id,
+            "merchant": tx.merchant,
+            "amount": float(tx.amount),
+            "date": tx.date.isoformat(),
+            "source": tx.source,
+            "category_id": tx.category_id,
+            "category_name": tx.category.name if tx.category else None,
+            "notes": tx.notes,
+        }
+        for tx in qs
+    ]
+
+
+@api.post("/transactions", auth=SessionOrBearerAuth())
+def create_transaction(request, payload: TransactionIn):
+    user, hh = _resolve_context(request, require_write=True)
+    cat = BudgetCategory.objects.filter(household=hh, id=payload.category_id).first() if payload.category_id else None
+    sf = SinkingFund.objects.filter(household=hh, id=payload.sinking_fund_id).first() if payload.sinking_fund_id else None
+    tx = Transaction.objects.create(
+        household=hh,
+        category=cat,
+        sinking_fund=sf,
+        date=payload.date or timezone.localdate(),
+        amount=payload.amount,
+        merchant=payload.merchant.strip(),
+        source=payload.source,
+        notes=payload.notes,
+        created_by=user,
+    )
+    return {"id": tx.id, "merchant": tx.merchant, "amount": float(tx.amount), "date": tx.date.isoformat()}
+
+
+@api.get("/sinking-funds", auth=SessionOrBearerAuth())
+def list_sinking_funds(request):
+    _, hh = _resolve_context(request)
+    return [
+        {
+            "id": sf.id,
+            "name": sf.name,
+            "target_amount": float(sf.target_amount),
+            "current_balance": float(sf.current_balance),
+            "monthly_contribution": float(sf.monthly_contribution),
+            "target_date": sf.target_date.isoformat() if sf.target_date else None,
+            "percent_funded": sf.percent_funded,
+        }
+        for sf in SinkingFund.objects.filter(household=hh)
+    ]
+
+
+@api.post("/sinking-funds", auth=SessionOrBearerAuth())
+def create_sinking_fund(request, payload: SinkingFundIn):
+    _, hh = _resolve_context(request, require_write=True)
+    linked = WorkItem.objects.filter(household=hh, id=payload.linked_work_item_id).first() if payload.linked_work_item_id else None
+    sf = SinkingFund.objects.create(
+        household=hh,
+        name=payload.name.strip(),
+        target_amount=payload.target_amount,
+        current_balance=payload.current_balance,
+        monthly_contribution=payload.monthly_contribution,
+        target_date=payload.target_date,
+        linked_work_item=linked,
+    )
+    return {"id": sf.id, "name": sf.name, "percent_funded": sf.percent_funded}
+
+
+@api.post("/sinking-funds/{fund_id}/contribute", auth=SessionOrBearerAuth())
+def contribute_sinking_fund(request, fund_id: int, payload: ContributeIn):
+    _, hh = _resolve_context(request, require_write=True)
+    sf = SinkingFund.objects.filter(household=hh, id=fund_id).first()
+    if not sf:
+        raise HttpError(404, "Sinking fund not found")
+    sf.current_balance = min(sf.target_amount, sf.current_balance + max(Decimal("0.00"), payload.amount))
+    sf.save(update_fields=["current_balance"])
+    return {"id": sf.id, "current_balance": float(sf.current_balance), "percent_funded": sf.percent_funded}
+
+
+@api.get("/calendar/events", auth=SessionOrBearerAuth())
+def list_calendar_events(request):
+    _, hh = _resolve_context(request)
+    events = CalendarEvent.objects.filter(household=hh).order_by("start_at")[:50]
+    return [
+        {
+            "id": ev.id,
+            "google_event_id": ev.google_event_id,
+            "title": ev.title,
+            "location": ev.location,
+            "start_at": ev.start_at.isoformat(),
+            "end_at": ev.end_at.isoformat() if ev.end_at else None,
+            "all_day": ev.all_day,
+            "source_work_item_id": ev.source_work_item_id,
+        }
+        for ev in events
+    ]
+
+
+@api.post("/calendar/sync", auth=SessionOrBearerAuth())
+def trigger_calendar_sync(request):
+    _, hh = _resolve_context(request, require_write=True)
+    pulled = 0
+    for conn in GoogleCalendarConnection.objects.filter(household=hh, sync_enabled=True):
+        pulled += pull_google_events(conn)
+    pushed = 0
+    for wi in WorkItem.objects.filter(household=hh, sync_to_google_calendar=True, due_date__isnull=False, google_event_id=""):
+        if push_work_item_to_google(wi):
+            pushed += 1
+    return {"pulled": pulled, "pushed": pushed}
+
+
+@api.get("/mealie/summary", auth=SessionOrBearerAuth())
+def mealie_summary(request):
+    _, hh = _resolve_context(request)
+    return {
+        "meals": get_today_and_week_meals(hh),
+        "shopping": get_shopping_lists(hh),
+    }
+
+
+@api.post("/mealie/random", auth=SessionOrBearerAuth())
+def mealie_random(request, tag: Optional[str] = None):
+    _, hh = _resolve_context(request)
+    recipe = get_random_recipe(hh, tag=tag)
+    return {"recipe": recipe}
+
+
+@api.post("/mealie/shopping-trip", auth=SessionOrBearerAuth())
+def mealie_shopping_trip(request, payload: ShoppingTripIn):
+    user, hh = _resolve_context(request, require_write=True)
+    groceries = BudgetCategory.objects.filter(household=hh, mealie_linked=True).first()
+    if not groceries:
+        groceries = BudgetCategory.objects.filter(household=hh, name__icontains="grocer").first()
+    tx = Transaction.objects.create(
+        household=hh,
+        category=groceries,
+        date=timezone.localdate(),
+        amount=payload.total_amount,
+        merchant=f"{payload.store} (Mealie Trip)",
+        source=Transaction.SOURCE_MEALIE,
+        created_by=user,
+    )
+    for item in payload.items:
+        GroceryPriceLog.objects.create(
+            household=hh,
+            transaction=tx,
+            item_name=item.item_name[:180],
+            quantity=item.quantity,
+            unit_price=item.unit_price,
+            total_price=item.total_price,
+            store=payload.store[:150],
+        )
+    if payload.clear_checked and payload.checked_item_ids:
+        for item_id in payload.checked_item_ids:
+            toggle_shopping_item(hh, item_id, True)
+    return {"transaction_id": tx.id, "amount": float(tx.amount)}
+
+
+@api.get("/traffic/cameras", auth=SessionOrBearerAuth())
+def list_traffic_cameras(request):
+    _, hh = _resolve_context(request)
+    cams = hh.traffic_cameras_json or (WENTZVILLE_FORISTELL_CAMERAS if hh.enable_traffic_cameras else [])
+    return {
+        "enabled": hh.enable_traffic_cameras,
+        "corridor": "I-70 Wentzville ↔ Foristell (MoDOT)",
+        "cameras": cams,
+    }
+
+
+@api.post("/traffic/refresh", auth=SessionOrBearerAuth())
+def refresh_traffic_cameras(request):
+    _, hh = _resolve_context(request, require_write=True)
+    cams = refresh_modot_corridor_cameras(hh)
+    return {"count": len(cams), "cameras": cams}
+
+
+@api.post("/notifications/subscribe", auth=SessionOrBearerAuth())
+def subscribe_push(request, payload: PushSubscribeIn):
+    user, hh = _resolve_context(request, require_write=True)
+    sub, _ = PushSubscription.objects.update_or_create(
+        endpoint=payload.endpoint,
+        defaults={
+            "user": user,
+            "household": hh,
+            "p256dh": payload.p256dh,
+            "auth": payload.auth,
+            "device_label": payload.device_label[:120],
+        },
+    )
+    return {"subscribed": True, "id": sub.id}
+
+
+@api.post("/notifications/test", auth=SessionOrBearerAuth())
+def test_notification(request):
+    _, hh = _resolve_context(request, require_write=True)
+    res = send_household_alert(
+        hh,
+        title=f"Hearth · Test Alert ({hh.name})",
+        body="Mobile push and Discord notifications are connected for your household.",
+        url="/settings/",
+    )
+    return {"sent": res}

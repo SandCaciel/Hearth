@@ -1,0 +1,204 @@
+{% extends "base.html" %}
+{% block title %}Budget{% endblock %}
+{% block content %}
+<div class="space-y-4" x-data="{ showExpense: false, showCat: false, showFund: false }">
+
+  <!-- Sub-tabs + Period Toggle -->
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <div class="grid grid-cols-4 rounded-xl p-1 h-card text-xs font-medium flex-1 max-w-md">
+      <a href="?tab=overview&period={{ budget.period }}" class="py-1.5 rounded-lg text-center" style="{% if sub_tab == 'overview' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">Overview</a>
+      <a href="?tab=categories&period={{ budget.period }}" class="py-1.5 rounded-lg text-center" style="{% if sub_tab == 'categories' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">Categories</a>
+      <a href="?tab=ledger&period={{ budget.period }}" class="py-1.5 rounded-lg text-center" style="{% if sub_tab == 'ledger' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">Ledger</a>
+      <a href="?tab=funds&period={{ budget.period }}" class="py-1.5 rounded-lg text-center" style="{% if sub_tab == 'funds' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">Funds</a>
+    </div>
+
+    <div class="flex items-center gap-2">
+      <div class="inline-flex rounded-lg p-0.5 h-card text-xs font-medium">
+        {% for p in "DMY" %}
+        <a href="?tab={{ sub_tab }}&period={{ p }}" class="px-2.5 py-1 rounded-md" style="{% if budget.period == p %}background:var(--h-text);color:var(--h-bg);{% else %}color:var(--h-muted);{% endif %}">{{ p }}</a>
+        {% endfor %}
+      </div>
+      <button @click="showExpense = true" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold" style="background:var(--h-amber);color:#111827;">+ Expense</button>
+    </div>
+  </div>
+
+  {% if sub_tab == 'overview' %}
+    <section class="h-card rounded-2xl p-4 space-y-3">
+      <div class="flex items-start justify-between">
+        <div>
+          <div class="text-xs h-muted">Remaining Safe-to-Spend ({{ budget.period_label }})</div>
+          <div class="text-2xl font-bold tabular-nums mt-0.5">${{ budget.safe_to_spend }}</div>
+        </div>
+        <span class="text-xs px-2.5 py-1 rounded-full font-medium tabular-nums"
+          style="background:{% if budget.on_track %}var(--h-emerald-soft){% else %}var(--h-coral-soft){% endif %};color:{% if budget.on_track %}var(--h-emerald){% else %}var(--h-coral){% endif %};">
+          {% if budget.on_track %}On Track{% else %}Over Pace{% endif %} · {{ budget.pct_spent }}%
+        </span>
+      </div>
+      <div class="grid grid-cols-3 gap-2 pt-2 border-t h-border text-xs">
+        <div><div class="h-muted">Income</div><div class="font-semibold tabular-nums mt-0.5">${{ budget.income }}</div></div>
+        <div><div class="h-muted">Spent</div><div class="font-semibold tabular-nums mt-0.5">${{ budget.total_spent }}</div></div>
+        <div><div class="h-muted">Due Tasks</div><div class="font-semibold tabular-nums mt-0.5" style="color:var(--h-amber);">${{ budget.upcoming_tasks_cost }}</div></div>
+      </div>
+      <div>
+        <div class="flex justify-between text-xs h-muted mb-1">
+          <span>Period Pacing</span>
+          <span class="tabular-nums">{{ budget.period_elapsed_pct }}% elapsed</span>
+        </div>
+        <div class="relative h-2 rounded-full overflow-hidden" style="background:var(--h-card-alt);">
+          <div class="h-full rounded-full" style="width:{% if budget.pct_spent > 100 %}100{% else %}{{ budget.pct_spent }}{% endif %}%;background:{% if budget.on_track %}var(--h-emerald){% else %}var(--h-coral){% endif %};"></div>
+          <div class="absolute top-0 bottom-0 w-0.5" style="left:{{ budget.period_elapsed_pct }}%;background:var(--h-amber);"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="h-card rounded-2xl p-4 space-y-3">
+      <div class="flex items-center justify-between">
+        <span class="text-xs font-semibold uppercase tracking-wider h-muted">Category Caps</span>
+        <button @click="showCat = true" type="button" class="text-xs font-medium" style="color:var(--h-amber);">+ Category</button>
+      </div>
+      <div class="space-y-3">
+        {% for c in budget.categories %}
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <span class="font-medium flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded-full" style="background:{{ c.color }};"></span>
+              {{ c.name }}
+              {% if c.mealie_linked %}<span class="px-1.5 rounded text-[11px]" style="background:var(--h-sky-soft);color:var(--h-sky);">Mealie</span>{% endif %}
+            </span>
+            <span class="tabular-nums" style="color:{% if c.over %}var(--h-coral){% else %}var(--h-muted){% endif %};">
+              <strong style="color:{% if c.over %}var(--h-coral){% else %}var(--h-text){% endif %};">${{ c.spent }}</strong> / ${{ c.cap }} ({{ c.pct }}%)
+            </span>
+          </div>
+          <div class="h-1.5 rounded-full overflow-hidden" style="background:var(--h-card-alt);">
+            <div class="h-full rounded-full" style="width:{% if c.pct > 100 %}100{% else %}{{ c.pct }}{% endif %}%;background:{% if c.over %}var(--h-coral){% else %}{{ c.color }}{% endif %};"></div>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+
+  {% elif sub_tab == 'categories' %}
+    <div class="flex justify-end">
+      <button @click="showCat = true" type="button" class="text-xs px-3 py-1.5 rounded-xl h-card font-medium" style="color:var(--h-amber);">+ Add / Update Category</button>
+    </div>
+    <div class="grid sm:grid-cols-2 gap-3">
+      {% for c in budget.categories %}
+      <div class="h-card rounded-2xl p-4 space-y-2">
+        <div class="flex items-center justify-between text-sm font-semibold">
+          <span>{{ c.name }}</span>
+          <span class="text-xs tabular-nums" style="color:{% if c.over %}var(--h-coral){% else %}var(--h-emerald){% endif %};">${{ c.remaining }} left</span>
+        </div>
+        <div class="h-2 rounded-full overflow-hidden" style="background:var(--h-card-alt);">
+          <div class="h-full rounded-full" style="width:{% if c.pct > 100 %}100{% else %}{{ c.pct }}{% endif %}%;background:{% if c.over %}var(--h-coral){% else %}{{ c.color }}{% endif %};"></div>
+        </div>
+        <div class="flex justify-between text-xs h-muted tabular-nums">
+          <span>Spent: ${{ c.spent }}</span>
+          <span>Cap: ${{ c.cap }}</span>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+
+  {% elif sub_tab == 'funds' %}
+    <div class="flex justify-end">
+      <button @click="showFund = true" type="button" class="text-xs px-3 py-1.5 rounded-xl h-card font-medium" style="color:var(--h-amber);">+ New Sinking Fund</button>
+    </div>
+    <div class="grid sm:grid-cols-2 gap-3">
+      {% for sf in budget.sinking_funds %}
+      <div class="h-card rounded-2xl p-4 space-y-2.5">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <div class="text-sm font-semibold">{{ sf.name }}</div>
+            <div class="text-xs h-muted tabular-nums">${{ sf.monthly_contribution }}/mo {% if sf.target_date %}· Target {{ sf.target_date|date:"M Y" }}{% endif %}</div>
+          </div>
+          <form method="post" action="{% url 'sinking_fund_contribute' sf.id %}">
+            {% csrf_token %}
+            <input type="hidden" name="amount" value="50" />
+            <button type="submit" class="text-xs px-2.5 py-1 rounded-lg font-medium" style="background:var(--h-amber-soft);color:var(--h-amber);">+ $50</button>
+          </form>
+        </div>
+        <div class="h-2 rounded-full overflow-hidden" style="background:var(--h-card-alt);">
+          <div class="h-full rounded-full" style="width:{{ sf.percent_funded }}%;background:var(--h-amber);"></div>
+        </div>
+        <div class="flex justify-between text-xs tabular-nums">
+          <span><strong>${{ sf.current_balance }}</strong> saved ({{ sf.percent_funded }}%)</span>
+          <span class="h-muted">Goal ${{ sf.target_amount }}</span>
+        </div>
+      </div>
+      {% empty %}
+      <p class="text-xs h-muted">No sinking funds yet. Create one for annual goals like New Tires or Holiday Gifts.</p>
+      {% endfor %}
+    </div>
+
+  {% else %}
+    <div class="h-card rounded-2xl divide-y h-border">
+      {% for tx in budget.recent_transactions %}
+      <div class="p-3.5 flex items-center justify-between gap-3">
+        <div>
+          <div class="text-sm font-medium">{{ tx.merchant }}</div>
+          <div class="text-xs h-muted">{{ tx.date|date:"M d, Y" }}{% if tx.category %} · {{ tx.category.name }}{% endif %} · {{ tx.get_source_display }}</div>
+        </div>
+        <div class="text-sm font-semibold tabular-nums">-${{ tx.amount }}</div>
+      </div>
+      {% empty %}
+      <p class="text-xs h-muted p-4">No transactions recorded yet.</p>
+      {% endfor %}
+    </div>
+  {% endif %}
+
+  <!-- Log Expense Modal -->
+  <div x-show="showExpense" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 bg-black/60" x-cloak>
+    <div @click.away="showExpense = false" class="w-full max-w-md h-card rounded-2xl p-4 space-y-3 shadow-2xl">
+      <div class="flex items-center justify-between"><h2 class="text-sm font-semibold">Log Expense</h2><button @click="showExpense=false" type="button" class="h-muted">✕</button></div>
+      <form method="post" action="{% url 'transaction_create' %}" class="space-y-2.5 text-xs">
+        {% csrf_token %}
+        <input name="merchant" type="text" required placeholder="Merchant or description" class="w-full px-3 py-2 rounded-xl h-card-alt text-sm outline-none" />
+        <div class="grid grid-cols-2 gap-2">
+          <input name="amount" type="number" step="0.01" required placeholder="Amount ($)" class="w-full px-3 py-2 rounded-xl h-card-alt tabular-nums outline-none" />
+          <input name="date" type="date" value="{{ today_iso }}" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none" />
+        </div>
+        <select name="category_id" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none">
+          {% for c in budget.categories %}
+          <option value="{{ c.id }}">{{ c.name }}</option>
+          {% endfor %}
+        </select>
+        <button type="submit" class="w-full py-2.5 rounded-xl font-semibold" style="background:var(--h-amber);color:#111827;">Save Expense</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Add Category Modal -->
+  <div x-show="showCat" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 bg-black/60" x-cloak>
+    <div @click.away="showCat = false" class="w-full max-w-md h-card rounded-2xl p-4 space-y-3 shadow-2xl">
+      <div class="flex items-center justify-between"><h2 class="text-sm font-semibold">Add / Update Category</h2><button @click="showCat=false" type="button" class="h-muted">✕</button></div>
+      <form method="post" action="{% url 'category_create' %}" class="space-y-2.5 text-xs">
+        {% csrf_token %}
+        <input name="name" type="text" required placeholder="Category Name" class="w-full px-3 py-2 rounded-xl h-card-alt text-sm outline-none" />
+        <div class="grid grid-cols-2 gap-2">
+          <input name="monthly_cap" type="number" step="0.01" value="250" class="w-full px-3 py-2 rounded-xl h-card-alt tabular-nums outline-none" />
+          <input name="color" type="color" value="#F59E0B" class="w-full h-9 rounded-xl h-card-alt" />
+        </div>
+        <button type="submit" class="w-full py-2.5 rounded-xl font-semibold" style="background:var(--h-amber);color:#111827;">Save Category</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Add Sinking Fund Modal -->
+  <div x-show="showFund" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 bg-black/60" x-cloak>
+    <div @click.away="showFund = false" class="w-full max-w-md h-card rounded-2xl p-4 space-y-3 shadow-2xl">
+      <div class="flex items-center justify-between"><h2 class="text-sm font-semibold">New Sinking Fund</h2><button @click="showFund=false" type="button" class="h-muted">✕</button></div>
+      <form method="post" action="{% url 'sinking_fund_create' %}" class="space-y-2.5 text-xs">
+        {% csrf_token %}
+        <input name="name" type="text" required placeholder="Goal name (e.g., New Tires)" class="w-full px-3 py-2 rounded-xl h-card-alt text-sm outline-none" />
+        <div class="grid grid-cols-2 gap-2">
+          <input name="target_amount" type="number" step="0.01" required placeholder="Target ($)" class="w-full px-3 py-2 rounded-xl h-card-alt tabular-nums outline-none" />
+          <input name="monthly_contribution" type="number" step="0.01" value="65" class="w-full px-3 py-2 rounded-xl h-card-alt tabular-nums outline-none" />
+        </div>
+        <input name="target_date" type="date" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none" />
+        <button type="submit" class="w-full py-2.5 rounded-xl font-semibold" style="background:var(--h-amber);color:#111827;">Create Fund</button>
+      </form>
+    </div>
+  </div>
+
+</div>
+{% endblock %}

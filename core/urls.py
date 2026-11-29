@@ -1,0 +1,60 @@
+from django.urls import path
+
+from core import views
+
+urlpatterns = [
+    # PWA Service Worker & Manifest
+    path("manifest.json", views.pwa_manifest, name="pwa_manifest"),
+    path("sw.js", views.service_worker, name="service_worker"),
+
+    # Auth & Households
+    path("login/", views.login_view, name="login"),
+    path("logout/", views.logout_view, name="logout"),
+    path("pending/", views.pending_approval_view, name="pending_approval"),
+    path("auth/oidc/login/", views.oidc_login_start, name="oidc_login"),
+    path("auth/oidc/callback/", views.oidc_login_callback, name="oidc_callback"),
+    path("household/switch/<slug:slug>/", views.switch_household_view, name="switch_household"),
+
+    # Core 5 Tabs + Traffic Full Corridor View
+    path("", views.home_view, name="home"),
+    path("tasks/", views.tasks_view, name="tasks"),
+    path("budget/", views.budget_view, name="budget"),
+    path("meals/", views.meals_view, name="meals"),
+    path("traffic/", views.traffic_view, name="traffic"),
+    path("settings/", views.settings_view, name="settings"),
+
+    # Task & Budget Actions (HTMX / Form POST)
+    path("tasks/create/", views.task_create_view, name="task_create"),
+    path("tasks/<int:task_id>/complete/", views.task_complete_view, name="task_complete"),
+    path("tasks/<int:task_id>/status/", views.task_status_view, name="task_status"),
+    path("tasks/<int:task_id>/delete/", views.task_delete_view, name="task_delete"),
+
+    path("budget/transaction/create/", views.transaction_create_view, name="transaction_create"),
+    path("budget/category/create/", views.category_create_view, name="category_create"),
+    path("budget/fund/create/", views.sinking_fund_create_view, name="sinking_fund_create"),
+    path("budget/fund/<int:fund_id>/contribute/", views.sinking_fund_contribute_view, name="sinking_fund_contribute"),
+
+    # Mealie Actions
+    path("meals/random/", views.meals_random_view, name="meals_random"),
+    path("meals/shopping/toggle/<str:item_id>/", views.meals_toggle_item_view, name="meals_toggle_item"),
+    path("meals/shopping/finish/", views.meals_finish_trip_view, name="meals_finish_trip"),
+
+    # Google Calendar OAuth & Sync
+    path("integrations/google-calendar/connect/", views.google_calendar_connect, name="google_calendar_connect"),
+    path("integrations/google-calendar/callback/", views.google_calendar_callback, name="google_calendar_callback"),
+    path("integrations/google-calendar/sync/", views.google_calendar_sync_now, name="google_calendar_sync"),
+    path("integrations/google-calendar/ics/", views.google_calendar_save_ics, name="google_calendar_save_ics"),
+    path("integrations/google-calendar/disconnect/", views.google_calendar_disconnect, name="google_calendar_disconnect"),
+
+    # Traffic Camera Actions
+    path("traffic/toggle/", views.traffic_toggle_view, name="traffic_toggle"),
+    path("traffic/refresh/", views.traffic_refresh_view, name="traffic_refresh"),
+
+    # Preferences, Push, API Keys
+    path("preferences/theme/", views.toggle_theme_view, name="toggle_theme"),
+    path("preferences/widgets/", views.update_widgets_view, name="update_widgets"),
+    path("preferences/notifications/", views.update_notifications_view, name="update_notifications"),
+    path("preferences/notifications/test/", views.test_notification_view, name="test_notification"),
+    path("preferences/api-keys/create/", views.create_api_key_view, name="create_api_key"),
+    path("preferences/api-keys/<int:key_id>/revoke/", views.revoke_api_key_view, name="revoke_api_key"),
+]

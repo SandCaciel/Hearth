@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>{% block title %}Hearth{% endblock %} — Household Hub</title>
+  <link rel="manifest" href="/manifest.json" />
+  <meta name="theme-color" content="{% if hearth_theme == 'light' %}#F7F8FA{% else %}#0E1116{% endif %}" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="icon" href="/static/icons/hearth-192.svg" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/htmx.org@2.0.4"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.15/dist/hls.min.js"></script>
+  {% block head_extra %}{% endblock %}
+  <style>
+    .hearth-dark {
+      --h-bg: #0E1116;
+      --h-card: #161B22;
+      --h-card-alt: #1C222B;
+      --h-border: #262C36;
+      --h-text: #F0F3F6;
+      --h-muted: #8B949E;
+      --h-amber: #F59E0B;
+      --h-amber-soft: rgba(245, 158, 11, 0.14);
+      --h-emerald: #10B981;
+      --h-emerald-soft: rgba(16, 185, 129, 0.14);
+      --h-sky: #38BDF8;
+      --h-sky-soft: rgba(56, 189, 248, 0.14);
+      --h-coral: #F43F5E;
+      --h-coral-soft: rgba(244, 63, 94, 0.14);
+      --h-nav: rgba(14, 17, 22, 0.92);
+    }
+    .hearth-light {
+      --h-bg: #F7F8FA;
+      --h-card: #FFFFFF;
+      --h-card-alt: #F1F3F6;
+      --h-border: #E5E7EB;
+      --h-text: #111827;
+      --h-muted: #6B7280;
+      --h-amber: #D97706;
+      --h-amber-soft: rgba(217, 119, 6, 0.12);
+      --h-emerald: #059669;
+      --h-emerald-soft: rgba(5, 150, 105, 0.12);
+      --h-sky: #0284C7;
+      --h-sky-soft: rgba(2, 132, 199, 0.12);
+      --h-coral: #E11D48;
+      --h-coral-soft: rgba(225, 29, 72, 0.12);
+      --h-nav: rgba(255, 255, 255, 0.94);
+    }
+    body { background-color: var(--h-bg); color: var(--h-text); }
+    .h-card { background-color: var(--h-card); border: 1px solid var(--h-border); }
+    .h-card-alt { background-color: var(--h-card-alt); border: 1px solid var(--h-border); }
+    .h-border { border-color: var(--h-border); }
+    .h-muted { color: var(--h-muted); }
+    .h-nav { background-color: var(--h-nav); backdrop-filter: blur(12px); border-color: var(--h-border); }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="{% if hearth_theme == 'light' %}hearth-light{% else %}hearth-dark{% endif %} min-h-screen antialiased flex flex-col md:flex-row">
+
+  {% if user.is_authenticated and active_household %}
+  <!-- Desktop Left Sidebar -->
+  <aside class="hidden md:flex md:w-60 md:flex-col md:justify-between border-r h-border p-4 sticky top-0 h-screen" style="background:var(--h-card);">
+    <div class="space-y-5">
+      <div class="flex items-center justify-between gap-2">
+        <a href="{% url 'home' %}" class="flex items-center gap-2 font-semibold text-base">
+          <span class="w-7 h-7 rounded-lg flex items-center justify-center" style="background:var(--h-amber-soft);color:var(--h-amber);">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M12 14c-1.5 1.3-2 2.4-2 3.3a2 2 0 0 0 4 0c0-.9-.5-2-2-3.3z"/></svg>
+          </span>
+          <span>Hearth</span>
+        </a>
+      </div>
+
+      <!-- Household Switcher -->
+      <div class="relative" x-data="{ open: false }">
+        <button @click="open = !open" type="button" class="w-full px-3 py-2 rounded-xl h-card-alt text-xs font-semibold flex items-center justify-between">
+          <span class="truncate">{{ active_household.name }}</span>
+          <span class="h-muted">▾</span>
+        </button>
+        <div x-show="open" @click.away="open = false" class="mt-1.5 w-full h-card rounded-xl p-1.5 shadow-xl space-y-1 z-30">
+          {% for h in user_households %}
+            <a href="{% url 'switch_household' h.slug %}?next={{ request.get_full_path|urlencode }}"
+               class="block px-2.5 py-2 rounded-lg text-xs flex items-center justify-between {% if h.slug == active_household.slug %}font-semibold{% endif %}"
+               style="{% if h.slug == active_household.slug %}background:var(--h-amber-soft);color:var(--h-amber);{% endif %}">
+              <span>{{ h.name }}</span>
+              {% if h.enable_traffic_cameras %}<span class="text-[10px]">📹</span>{% endif %}
+            </a>
+          {% endfor %}
+        </div>
+      </div>
+
+      <nav class="space-y-1 text-sm font-medium">
+        <a href="{% url 'home' %}" class="flex items-center gap-2.5 px-3 py-2 rounded-xl transition" style="{% if active_tab == 'home' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">🏠 <span>Home</span></a>
+        <a href="{% url 'tasks' %}" class="flex items-center gap-2.5 px-3 py-2 rounded-xl transition" style="{% if active_tab == 'tasks' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">✓ <span>Tasks</span></a>
+        <a href="{% url 'budget' %}" class="flex items-center gap-2.5 px-3 py-2 rounded-xl transition" style="{% if active_tab == 'budget' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">💰 <span>Budget</span></a>
+        <a href="{% url 'meals' %}" class="flex items-center gap-2.5 px-3 py-2 rounded-xl transition" style="{% if active_tab == 'meals' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">🍳 <span>Meals</span></a>
+        {% if active_household.enable_traffic_cameras %}
+        <a href="{% url 'traffic' %}" class="flex items-center gap-2.5 px-3 py-2 rounded-xl transition" style="color:var(--h-sky);">📹 <span>Traffic Cams</span></a>
+        {% endif %}
+        <a href="{% url 'settings' %}" class="flex items-center gap-2.5 px-3 py-2 rounded-xl transition" style="{% if active_tab == 'more' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">☰ <span>Settings</span></a>
+      </nav>
+    </div>
+
+    <div class="space-y-2 pt-3 border-t h-border text-xs">
+      <form method="post" action="{% url 'toggle_theme' %}">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{{ request.get_full_path }}" />
+        <button type="submit" class="w-full py-1.5 px-3 rounded-lg h-card-alt text-left h-muted hover:opacity-85">
+          {% if hearth_theme == 'light' %}🌙 Dark Mode{% else %}☀ Light Mode{% endif %}
+        </button>
+      </form>
+      <a href="/api/v1/docs" target="_blank" class="block px-3 py-1 h-muted hover:underline">OpenAPI Docs ↗</a>
+    </div>
+  </aside>
+  {% endif %}
+
+  <!-- Main Column -->
+  <div class="flex-1 flex flex-col min-w-0 pb-20 md:pb-6">
+    {% if user.is_authenticated and active_household %}
+    <!-- Top Header -->
+    <header class="h-nav border-b px-4 py-2.5 sticky top-0 z-20 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2 md:hidden relative" x-data="{ open: false }">
+        <button @click="open = !open" type="button" class="px-3 py-1.5 rounded-full h-card-alt text-xs font-semibold flex items-center gap-1.5">
+          <span style="color:var(--h-amber);">🏠</span>
+          <span>{{ active_household.name }}</span>
+          <span class="h-muted">▾</span>
+        </button>
+        <div x-show="open" @click.away="open = false" class="absolute left-0 top-10 w-52 h-card rounded-xl p-1.5 shadow-xl space-y-1 z-40">
+          {% for h in user_households %}
+            <a href="{% url 'switch_household' h.slug %}?next={{ request.get_full_path|urlencode }}"
+               class="block px-2.5 py-2 rounded-lg text-xs flex items-center justify-between"
+               style="{% if h.slug == active_household.slug %}background:var(--h-amber-soft);color:var(--h-amber);{% endif %}">
+              <span>{{ h.name }}</span>
+              {% if h.enable_traffic_cameras %}<span>📹</span>{% endif %}
+            </a>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="hidden md:flex items-center gap-2 text-xs h-muted">
+        <span>Household:</span>
+        <strong style="color:var(--h-text);">{{ active_household.name }}</strong>
+        {% if active_household.authentik_group %}
+        <span class="px-2 py-0.5 rounded-full h-card-alt">{{ active_household.authentik_group }}</span>
+        {% endif %}
+      </div>
+
+      <div class="flex items-center gap-2">
+        <form method="post" action="{% url 'toggle_theme' %}" class="md:hidden">
+          {% csrf_token %}
+          <input type="hidden" name="next" value="{{ request.get_full_path }}" />
+          <button type="submit" class="w-8 h-8 rounded-full h-card-alt flex items-center justify-center text-xs">{% if hearth_theme == 'light' %}🌙{% else %}☀{% endif %}</button>
+        </form>
+        {% if active_household.enable_traffic_cameras %}
+        <a href="{% url 'traffic' %}" class="px-2.5 py-1.5 rounded-full text-xs font-medium md:hidden" style="background:var(--h-sky-soft);color:var(--h-sky);">📹 I-70</a>
+        {% endif %}
+        <a href="{% url 'settings' %}" class="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white" style="background:{{ user.avatar_color }};">
+          {{ user.display_initials }}
+        </a>
+      </div>
+    </header>
+    {% endif %}
+
+    {% if messages %}
+    <div class="px-4 pt-3 max-w-5xl w-full mx-auto space-y-1.5">
+      {% for message in messages %}
+      <div class="px-3.5 py-2.5 rounded-xl text-xs font-medium h-card flex items-center justify-between" style="border-color:var(--h-amber);">
+        <span>{{ message }}</span>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    <main class="flex-1 px-4 py-4 max-w-5xl w-full mx-auto">
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+
+  {% if user.is_authenticated and active_household %}
+  <!-- Mobile Bottom 5-Tab Navigation -->
+  <nav class="md:hidden fixed bottom-0 left-0 right-0 h-nav border-t grid grid-cols-5 px-2 py-2 z-30">
+    <a href="{% url 'home' %}" class="flex flex-col items-center gap-0.5 text-xs font-medium" style="color:{% if active_tab == 'home' %}var(--h-amber){% else %}var(--h-muted){% endif %};">
+      <span class="text-base">🏠</span><span>Home</span>
+    </a>
+    <a href="{% url 'tasks' %}" class="flex flex-col items-center gap-0.5 text-xs font-medium" style="color:{% if active_tab == 'tasks' %}var(--h-amber){% else %}var(--h-muted){% endif %};">
+      <span class="text-base">✓</span><span>Tasks</span>
+    </a>
+    <a href="{% url 'budget' %}" class="flex flex-col items-center gap-0.5 text-xs font-medium" style="color:{% if active_tab == 'budget' %}var(--h-amber){% else %}var(--h-muted){% endif %};">
+      <span class="text-base">💰</span><span>Budget</span>
+    </a>
+    <a href="{% url 'meals' %}" class="flex flex-col items-center gap-0.5 text-xs font-medium" style="color:{% if active_tab == 'meals' %}var(--h-amber){% else %}var(--h-muted){% endif %};">
+      <span class="text-base">🍳</span><span>Meals</span>
+    </a>
+    <a href="{% url 'settings' %}" class="flex flex-col items-center gap-0.5 text-xs font-medium" style="color:{% if active_tab == 'more' %}var(--h-amber){% else %}var(--h-muted){% endif %};">
+      <span class="text-base">☰</span><span>More</span>
+    </a>
+  </nav>
+  {% endif %}
+
+  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+    function initHlsVideo(videoEl, url) {
+      if (!videoEl || !url) return;
+      if (videoEl._hls) { videoEl._hls.destroy(); videoEl._hls = null; }
+      if (window.Hls && Hls.isSupported()) {
+        const hls = new Hls({ lowLatencyMode: true });
+        hls.loadSource(url);
+        hls.attachMedia(videoEl);
+        hls.on(Hls.Events.MANIFEST_PARSED, () => { videoEl.play().catch(() => {}); });
+        videoEl._hls = hls;
+      } else if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
+        videoEl.src = url;
+        videoEl.play().catch(() => {});
+      }
+    }
+  </script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

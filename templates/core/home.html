@@ -1,0 +1,248 @@
+{% extends "base.html" %}
+{% block title %}Home{% endblock %}
+{% block content %}
+<div class="space-y-4" x-data="{ showCustomize: false, confirmTask: null }">
+
+  <!-- Greeting & Daily Pulse -->
+  <div class="flex items-start justify-between gap-2">
+    <div>
+      <h1 class="text-xl font-semibold tracking-tight">Good {% now "A" %}, {{ user.first_name|default:user.username }}</h1>
+      <p class="text-xs h-muted mt-0.5 tabular-nums">
+        <strong style="color:var(--h-text);">{{ due_today_count }} task{{ due_today_count|pluralize }}</strong> due ·
+        <strong style="color:var(--h-text);">${{ budget.total_spent }}</strong> / ${{ budget.total_cap }} spent ({{ budget.pct_spent }}%)
+      </p>
+    </div>
+    <button @click="showCustomize = !showCustomize" type="button"
+      class="text-xs px-3 py-1.5 rounded-xl h-card flex items-center gap-1.5 font-medium">
+      ⚙ Customize
+    </button>
+  </div>
+
+  <!-- Widget Customizer Drawer -->
+  <form x-show="showCustomize" method="post" action="{% url 'update_widgets' %}" class="h-card rounded-2xl p-4 space-y-3">
+    {% csrf_token %}
+    <div class="flex items-center justify-between">
+      <span class="text-xs font-semibold uppercase tracking-wider" style="color:var(--h-amber);">Visible Home Widgets</span>
+      <button type="submit" class="text-xs px-3 py-1 rounded-lg font-semibold" style="background:var(--h-amber);color:#111827;">Save</button>
+    </div>
+    <div class="grid sm:grid-cols-2 gap-2 text-xs">
+      {% for w in prefs.widgets_json %}
+      <label class="flex items-center gap-2 px-3 py-2 rounded-xl h-card-alt cursor-pointer">
+        <input type="checkbox" name="enabled_widgets" value="{{ w.id }}" {% if w.enabled %}checked{% endif %} class="accent-amber-500" />
+        <span>{{ w.label }}</span>
+      </label>
+      {% endfor %}
+    </div>
+  </form>
+
+  <!-- Modular Dashboard Grid -->
+  <div class="grid md:grid-cols-2 gap-4 items-start">
+    {% for w in prefs.widgets_json %}
+      {% if w.enabled %}
+
+        {% if w.id == 'focus' %}
+        <section class="h-card rounded-2xl p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-semibold uppercase tracking-wider h-muted">Today's Focus</span>
+              <span class="text-xs px-2 py-0.5 rounded-full tabular-nums font-semibold" style="background:var(--h-amber-soft);color:var(--h-amber);">{{ due_today_count }}</span>
+            </div>
+            <a href="{% url 'tasks' %}" class="text-xs font-medium hover:underline" style="color:var(--h-amber);">View all →</a>
+          </div>
+          {% if focus_tasks %}
+            <div class="divide-y h-border">
+              {% for t in focus_tasks %}
+              <div class="py-2.5 first:pt-0 last:pb-0 flex items-start gap-3">
+                {% if t.estimated_cost %}
+                <button type="button"
+                  @click="confirmTask = { id: {{ t.id }}, title: '{{ t.title|escapejs }}', est: '{{ t.estimated_cost }}', catId: '{{ t.budget_category_id|default:'' }}' }"
+                  class="mt-0.5 w-5 h-5 rounded-full border-2 flex-shrink-0" style="border-color:{% if t.bucket == 'overdue' %}var(--h-coral){% else %}var(--h-muted){% endif %};"></button>
+                {% else %}
+                <form method="post" action="{% url 'task_complete' t.id %}">
+                  {% csrf_token %}
+                  <input type="hidden" name="next" value="/" />
+                  <button type="submit" class="mt-0.5 w-5 h-5 rounded-full border-2 flex-shrink-0" style="border-color:{% if t.bucket == 'overdue' %}var(--h-coral){% else %}var(--h-muted){% endif %};"></button>
+                </form>
+                {% endif %}
+                <div class="flex-1 min-w-0">
+                  <div class="text-sm font-medium">{{ t.title }}</div>
+                  <div class="flex flex-wrap items-center gap-1.5 mt-1 text-xs h-muted">
+                    <span style="color:{% if t.bucket == 'overdue' %}var(--h-coral){% else %}var(--h-muted){% endif %};">{{ t.due_date|default:"No date" }}</span>
+                    {% if t.budget_category %}<span class="px-1.5 py-0.5 rounded" style="background:{{ t.budget_category.color }}22;color:{{ t.budget_category.color }};">{{ t.budget_category.name }}</span>{% endif %}
+                    {% if t.estimated_cost %}<span class="tabular-nums font-medium" style="color:var(--h-text);">Est. ${{ t.estimated_cost }}</span>{% endif %}
+                    {% if t.rrule %}<span>↻ {{ t.get_rrule_display }}</span>{% endif %}
+                  </div>
+                </div>
+              </div>
+              {% endfor %}
+            </div>
+          {% else %}
+            <p class="text-xs h-muted">No overdue or due-today tasks. <a href="{% url 'tasks' %}" class="underline" style="color:var(--h-amber);">Add a task</a></p>
+          {% endif %}
+        </section>
+
+        {% elif w.id == 'traffic' and active_household.enable_traffic_cameras and traffic_cameras %}
+        <section class="h-card rounded-2xl p-4 space-y-3" x-data="{ activeIdx: 0, cams: [
+          {% for c in traffic_cameras %}{ id: '{{ c.id|escapejs }}', name: '{{ c.name|escapejs }}', url: '{{ c.stream_url|escapejs }}' }{% if not forloop.last %},{% endif %}{% endfor %}
+        ] }" x-init="$nextTick(() => initHlsVideo($refs.camVideo, cams[0].url))">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <span class="text-xs font-semibold uppercase tracking-wider" style="color:var(--h-sky);">📹 Live I-70 Traffic Cams</span>
+              <div class="text-xs h-muted">Wentzville ↔ Foristell (MoDOT)</div>
+            </div>
+            <a href="{% url 'traffic' %}" class="text-xs font-medium hover:underline" style="color:var(--h-sky);">All {{ traffic_cameras|length }} Cams →</a>
+          </div>
+          <div class="rounded-xl overflow-hidden bg-black aspect-video relative border h-border">
+            <video x-ref="camVideo" controls autoplay muted playsinline class="w-full h-full object-cover"></video>
+            <div class="absolute top-2 left-2 px-2 py-0.5 rounded-full text-xs font-semibold bg-black/70 text-emerald-400">● LIVE</div>
+          </div>
+          <div class="text-xs font-medium truncate" x-text="cams[activeIdx].name"></div>
+          <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
+            <template x-for="(cam, i) in cams" :key="cam.id">
+              <button type="button"
+                @click="activeIdx = i; initHlsVideo($refs.camVideo, cam.url)"
+                class="px-2.5 py-1 rounded-lg text-xs whitespace-nowrap border h-border transition"
+                :style="activeIdx === i ? 'background:var(--h-sky-soft);color:var(--h-sky);border-color:var(--h-sky);' : 'background:var(--h-card-alt);'"
+                x-text="cam.name.replace('I-70 ', '')">
+              </button>
+            </template>
+          </div>
+        </section>
+
+        {% elif w.id == 'calendar' %}
+        <section class="h-card rounded-2xl p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold uppercase tracking-wider h-muted">Google Calendar</span>
+            <a href="{% url 'settings' %}#gcal" class="text-xs font-medium hover:underline" style="color:var(--h-amber);">Sync Settings →</a>
+          </div>
+          {% if upcoming_events %}
+            <div class="space-y-2">
+              {% for ev in upcoming_events %}
+              <div class="px-3 py-2 rounded-xl h-card-alt flex items-center justify-between gap-2 text-xs">
+                <div class="min-w-0">
+                  <div class="font-medium truncate">{{ ev.title }}</div>
+                  <div class="h-muted tabular-nums">{{ ev.start_at|date:"M d · g:i A" }}{% if ev.location %} · {{ ev.location }}{% endif %}</div>
+                </div>
+                {% if ev.source_work_item_id %}
+                <span class="px-2 py-0.5 rounded-full text-[11px]" style="background:var(--h-amber-soft);color:var(--h-amber);">Task</span>
+                {% endif %}
+              </div>
+              {% endfor %}
+            </div>
+          {% else %}
+            <p class="text-xs h-muted">Connect Google Calendar in <a href="{% url 'settings' %}#gcal" class="underline" style="color:var(--h-amber);">Settings</a> for two-way event &amp; task sync.</p>
+          {% endif %}
+        </section>
+
+        {% elif w.id == 'meal' %}
+        <section class="h-card rounded-2xl p-4 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold uppercase tracking-wider h-muted">Tonight's Meal · Mealie</span>
+            <form method="post" action="{% url 'meals_random' %}">
+              {% csrf_token %}
+              <input type="hidden" name="next" value="/" />
+              <button type="submit" class="text-xs px-2.5 py-1 rounded-lg font-medium" style="background:var(--h-sky-soft);color:var(--h-sky);">🎲 Random</button>
+            </form>
+          </div>
+          {% if mealie_meals.today %}
+            <div class="flex items-center justify-between gap-3">
+              <div>
+                <div class="text-sm font-semibold">{{ mealie_meals.today.title }}</div>
+                <div class="text-xs h-muted mt-0.5">{{ mealie_meals.today.total_time|default:"Scheduled Today" }}</div>
+              </div>
+              <a href="{{ mealie_meals.today.url }}" target="_blank" class="text-xs font-medium" style="color:var(--h-sky);">Open Mealie ↗</a>
+            </div>
+          {% else %}
+            <p class="text-xs h-muted">No meal scheduled for today in Mealie. <a href="{% url 'meals' %}" class="underline" style="color:var(--h-sky);">Spin a recipe</a></p>
+          {% endif %}
+        </section>
+
+        {% elif w.id == 'shopping' %}
+        <section class="h-card rounded-2xl p-4 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold uppercase tracking-wider h-muted">Shopping List · Mealie</span>
+            <a href="{% url 'meals' %}" class="text-xs font-medium" style="color:var(--h-emerald);">Open List →</a>
+          </div>
+          {% if mealie_shop.items %}
+            <div class="flex flex-wrap gap-1.5">
+              {% for it in mealie_shop.items|slice:":6" %}
+              <span class="text-xs px-2.5 py-1 rounded-lg h-card-alt {% if it.checked %}line-through opacity-50{% endif %}">{{ it.display }}</span>
+              {% endfor %}
+            </div>
+          {% else %}
+            <p class="text-xs h-muted">Shopping list items from Mealie appear here when connected.</p>
+          {% endif %}
+        </section>
+
+        {% elif w.id == 'budget' %}
+        <section class="h-card rounded-2xl p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <div>
+              <span class="text-xs font-semibold uppercase tracking-wider h-muted">Budget Pulse</span>
+              <div class="text-xs h-muted mt-0.5 tabular-nums">{{ budget.period_label }} · <span style="color:{% if budget.on_track %}var(--h-emerald){% else %}var(--h-coral){% endif %};">{% if budget.on_track %}On Track{% else %}Over Pace{% endif %}</span></div>
+            </div>
+            <a href="{% url 'budget' %}" class="text-xs font-medium" style="color:var(--h-amber);">Details →</a>
+          </div>
+          <div class="space-y-2.5">
+            {% for c in budget.categories|slice:":4" %}
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <span class="font-medium">{{ c.name }}</span>
+                <span class="tabular-nums h-muted"><strong style="color:var(--h-text);">${{ c.spent }}</strong> / ${{ c.cap }}</span>
+              </div>
+              <div class="h-1.5 rounded-full overflow-hidden" style="background:var(--h-card-alt);">
+                <div class="h-full rounded-full" style="width:{% if c.pct > 100 %}100{% else %}{{ c.pct }}{% endif %}%;background:{% if c.over %}var(--h-coral){% else %}{{ c.color }}{% endif %};"></div>
+              </div>
+            </div>
+            {% endfor %}
+          </div>
+        </section>
+
+        {% elif w.id == 'apps' %}
+        <section class="h-card rounded-2xl p-4 space-y-3">
+          <span class="text-xs font-semibold uppercase tracking-wider h-muted block">Quick Apps</span>
+          <div class="grid grid-cols-4 gap-2">
+            {% for app in prefs.quick_apps_json %}
+            <a href="{{ app.url }}" target="_blank" rel="noreferrer" class="h-card-alt rounded-xl p-2.5 flex flex-col items-center gap-1.5 text-center hover:opacity-85">
+              <div class="w-8 h-8 rounded-lg flex items-center justify-center text-xs font-bold" style="background:{{ app.color }}22;color:{{ app.color }};">{{ app.badge }}</div>
+              <span class="text-xs font-medium truncate w-full">{{ app.name }}</span>
+            </a>
+            {% endfor %}
+          </div>
+        </section>
+        {% endif %}
+
+      {% endif %}
+    {% endfor %}
+  </div>
+
+  <!-- Cost-Confirmation Slide-up Drawer -->
+  <div x-show="confirmTask" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 bg-black/60" x-cloak>
+    <div @click.away="confirmTask = null" class="w-full max-w-md h-card rounded-2xl p-4 space-y-3 shadow-2xl">
+      <div class="text-sm font-semibold">Complete: <span x-text="confirmTask?.title"></span></div>
+      <form method="post" :action="`/tasks/${confirmTask?.id}/complete/`" class="space-y-3">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="/" />
+        <div class="grid grid-cols-2 gap-2 text-xs">
+          <div>
+            <label class="h-muted block mb-1">Actual Cost ($)</label>
+            <input name="actual_cost" type="number" step="0.01" :value="confirmTask?.est" class="w-full px-3 py-2 rounded-xl h-card-alt text-sm font-semibold tabular-nums outline-none" />
+          </div>
+          <div>
+            <label class="h-muted block mb-1">Category</label>
+            <select name="budget_category_id" class="w-full px-2.5 py-2 rounded-xl h-card-alt outline-none">
+              {% for cat in categories %}
+              <option value="{{ cat.id }}">{{ cat.name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <button type="submit" name="log_to_budget" value="1" class="py-2.5 rounded-xl text-xs font-semibold" style="background:var(--h-amber);color:#111827;">Log to Budget</button>
+          <button type="submit" name="log_to_budget" value="0" class="py-2.5 rounded-xl text-xs font-medium h-card-alt">Skip Expense</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
