@@ -30,9 +30,9 @@ from core.services.traffic_cameras import parse_modot_corridor_feed
 
 class HearthTestSuite(TestCase):
     def setUp(self):
-        self.sanderson = Household.objects.create(slug="sanderson", name="Sanderson")
+        self.sanderson, _ = Household.objects.get_or_create(slug="sanderson", defaults={"name": "Sanderson"})
         seed_household_defaults(self.sanderson)
-        self.crabshack = Household.objects.create(slug="crabshack", name="CrabShack")
+        self.crabshack, _ = Household.objects.get_or_create(slug="crabshack", defaults={"name": "CrabShack"})
         seed_household_defaults(self.crabshack)
 
         self.user_a = User.objects.create_user(
@@ -225,3 +225,53 @@ class HearthTestSuite(TestCase):
         parsed = parse_modot_corridor_feed(sample)
         self.assertEqual(len(parsed), 1)
         self.assertEqual(parsed[0]["id"], "modot-102")
+
+    @override_settings(
+        OIDC_ISSUER_URL="https://auth.caciel.net/application/o/hearth",
+        OIDC_CLIENT_ID="cid",
+        OIDC_CLIENT_SECRET="csec",
+        HEARTH_ADMIN_EMAIL="owner@example.com",
+    )
+    @patch("core.services.oidc_service.httpx.Client")
+    def test_parks_household_seeded_and_preserves_admin_on_oidc(self, mock_httpx):
+        parks = Household.objects.get(slug="parks-household")
+        self.assertEqual(parks.name, "Parks Household")
+        samuel = User.objects.get(email__iexact="badfrog225@gmail.com")
+        mem = HouseholdMembership.objects.get(user=samuel, household=parks)
+        self.assertEqual(mem.role, HouseholdMembership.ROLE_ADMIN)
+
+        _OIDC_DISCOVERY_CACHE.clear()
+        inst = MagicMock()
+        inst.__enter__.return_value = inst
+        inst.__exit__.return_value = False
+        disc = MagicMock()
+        disc.json.return_value = {
+            "authorization_endpoint": "https://auth.caciel.net/authorize",
+            "token_endpoint": "https://auth.caciel.net/token",
+            "userinfo_endpoint": "https://auth.caciel.net/userinfo",
+        }
+        tok = MagicMock()
+        tok.json.return_value = {"access_token": "tok-parks"}
+        ui = MagicMock()
+        ui.json.return_value = {
+            "sub": "sub-samuel-6",
+            "email": "Badfrog225@gmail.com",
+            "name": "Samuel Parks",
+            "groups": ["users", "household:parks-household"],
+        }
+        inst.get.side_effect = [disc, ui]
+        inst.post.return_value = tok
+        mock_httpx.return_value = inst
+
+        c = Client()
+        sess = c.session
+        sess["oidc_state"] = "st-parks"
+        sess.save()
+        resp = c.get(reverse("oidc_callback"), {"code": "c-parks", "state": "st-parks"})
+        self.assertEqual(resp.status_code, 302)
+
+        samuel.refresh_from_db()
+        mem.refresh_from_db()
+        self.assertEqual(samuel.oidc_sub, "sub-samuel-6")
+        self.assertEqual(mem.role, HouseholdMembership.ROLE_ADMIN)
+

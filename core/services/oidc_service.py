@@ -133,11 +133,14 @@ def sync_user_from_oidc_userinfo(userinfo: dict[str, Any]) -> tuple[User, list[H
             hh.authentik_group = raw_grp
             hh.save(update_fields=["authentik_group"])
         seed_household_defaults(hh)
-        HouseholdMembership.objects.update_or_create(
+        membership, created = HouseholdMembership.objects.get_or_create(
             user=user,
             household=hh,
             defaults={"role": HouseholdMembership.ROLE_ADMIN if is_admin else HouseholdMembership.ROLE_MEMBER},
         )
+        if not created and is_admin and membership.role != HouseholdMembership.ROLE_ADMIN:
+            membership.role = HouseholdMembership.ROLE_ADMIN
+            membership.save(update_fields=["role"])
         synced_households.append(hh)
         if email:
             sync_user_mealie_household(email, hh_slug)
