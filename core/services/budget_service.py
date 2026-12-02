@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from core.models import (
     BudgetCategory,
+    HouseholdMembership,
     RecurringBill,
     SCOPE_HOUSEHOLD,
     SCOPE_PERSONAL,
@@ -92,6 +93,7 @@ def compute_budget_overview(household, period: str = "M", scope: str = "all", us
             "due_day": b.due_day,
             "category_id": b.category_id,
             "category_name": b.category.name if b.category else "Uncategorized",
+            "category_color": b.category.color if b.category else "#94A3B8",
             "scope": b.scope,
             "notes": b.notes,
         }
@@ -148,6 +150,7 @@ def compute_budget_overview(household, period: str = "M", scope: str = "all", us
                 "name": cat.name,
                 "color": cat.color,
                 "mealie_linked": cat.mealie_linked,
+                "is_uncategorized": False,
                 "cap": cap,
                 "spent": spent,
                 "bills_spent": cat_bills_sum,
@@ -159,8 +162,57 @@ def compute_budget_overview(household, period: str = "M", scope: str = "all", us
             }
         )
 
+    uncat_bills = (bill_sum_by_cat.get(None) or Decimal("0.00")).quantize(Decimal("0.01"))
+    uncat_txs = (tx_sums.get(None) or Decimal("0.00")).quantize(Decimal("0.01"))
+    uncat_spent = (uncat_bills + uncat_txs).quantize(Decimal("0.01"))
+    if uncat_spent > 0:
+        uncat_items = [
+            {"label": f"{b['name']} ({'Fixed' if b['bill_type'] == 'fixed' else 'Flex'})", "amount": float(b["scaled_amount"])}
+            for b in bills_by_cat.get(None, [])
+        ] + [
+            {"label": f"{tx['name']} ({tx['date']})", "amount": tx["amount"]}
+            for tx in txs_by_cat.get(None, [])[:10]
+        ]
+        cat_rows.append(
+            {
+                "id": None,
+                "name": "Uncategorized",
+                "color": "#94A3B8",
+                "mealie_linked": False,
+                "is_uncategorized": True,
+                "cap": Decimal("0.00"),
+                "spent": uncat_spent,
+                "bills_spent": uncat_bills,
+                "one_time_spent": uncat_txs,
+                "remaining": Decimal("0.00"),
+                "pct": 100,
+                "over": True,
+                "items": uncat_items,
+            }
+        )
+
+    memberships = list(HouseholdMembership.objects.filter(household=household).select_related("user"))
+    member_incomes = [
+        {
+            "user_id": m.user_id,
+            "username": m.user.username,
+            "display_name": m.user.get_full_name() or m.user.username,
+            "monthly_income": m.monthly_income.quantize(Decimal("0.01")),
+            "is_current_user": bool(user and getattr(user, "id", None) == m.user_id),
+        }
+        for m in sorted(memberships, key=lambda x: (x.user.get_full_name() or x.user.username).lower())
+    ]
+    members_income_sum = sum((m.monthly_income for m in memberships), Decimal("0.00"))
+    personal_monthly_income = Decimal("0.00")
+    if user and getattr(user, "is_authenticated", False):
+        own_m = next((m for m in memberships if m.user_id == user.id), None)
+        if own_m:
+            personal_monthly_income = own_m.monthly_income
+    household_monthly_income = members_income_sum if members_income_sum > 0 else household.monthly_income
+    active_monthly_income = personal_monthly_income if scope == SCOPE_PERSONAL else household_monthly_income
+
     total_spent = (fixed_total + flexible_total + one_time_total).quantize(Decimal("0.01"))
-    income_scaled = (household.monthly_income * scale).quantize(Decimal("0.01"))
+    income_scaled = (active_monthly_income * scale).quantize(Decimal("0.01"))
     remaining_spending_cash = max(Decimal("0.00"), (income_scaled - total_spent).quantize(Decimal("0.01")))
     safe_to_spend = max(Decimal("0.00"), (total_cap - total_spent).quantize(Decimal("0.01")))
     pct_spent = int((total_spent / total_cap) * 100) if total_cap > 0 else 0
@@ -248,6 +300,10 @@ def compute_budget_overview(household, period: str = "M", scope: str = "all", us
         "period_label": period_label,
         "period_elapsed_pct": period_elapsed_pct,
         "income": income_scaled,
+        "personal_monthly_income": personal_monthly_income.quantize(Decimal("0.01")),
+        "household_monthly_income": household_monthly_income.quantize(Decimal("0.01")),
+        "member_incomes": member_incomes,
+        "has_personal_income": personal_monthly_income > 0,
         "total_cap": total_cap.quantize(Decimal("0.01")),
         "fixed_total": fixed_total,
         "flexible_total": flexible_total,

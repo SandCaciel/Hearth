@@ -1,14 +1,111 @@
 """Recurrence calculation & unified WorkItem completion helper."""
 from __future__ import annotations
 
+import calendar
 from datetime import date, timedelta
 from decimal import Decimal
 
 from dateutil.relativedelta import relativedelta
 from django.utils import timezone
 
-from core.models import BudgetCategory, SinkingFund, Transaction, WorkItem
-from core.services.google_calendar import push_work_item_to_google
+from core.models import BudgetCategory, RecurringBill, SinkingFund, Transaction, WorkItem
+from core.services.google_calendar import delete_work_item_from_google, push_work_item_to_google
+
+
+def compute_bill_due_date(due_day: int, ref_date: date | None = None, *, for_next_month: bool = False) -> date:
+    """Return a valid calendar date for `due_day` in `ref_date`'s month (or the following month)."""
+    ref = ref_date or timezone.localdate()
+    if for_next_month:
+        ref = ref.replace(day=1) + relativedelta(months=1)
+    max_day = calendar.monthrange(ref.year, ref.month)[1]
+    day = min(max(1, int(due_day)), max_day)
+    return date(ref.year, ref.month, day)
+
+
+def sync_bill_task(bill: RecurringBill) -> WorkItem | None:
+    """Create or update the open monthly payment WorkItem linked to a RecurringBill."""
+    open_qs = (
+        WorkItem.objects.filter(recurring_bill=bill, completed_at__isnull=True)
+        .exclude(status=WorkItem.STATUS_DONE)
+        .order_by("due_date", "-created_at")
+    )
+    if not bill.is_active or not bill.due_day:
+        for wi in open_qs:
+            delete_work_item_from_google(wi)
+        open_qs.delete()
+        return None
+
+    today = timezone.localdate()
+    title = bill.name if bill.name.lower().startswith("pay ") else f"Pay {bill.name}"
+    title = title[:255]
+    notes = bill.notes or f"Recurring {bill.get_bill_type_display()} bill (${bill.amount}/mo)"
+
+    existing = open_qs.first()
+    if existing:
+        ref = existing.due_date or today
+        due_d = compute_bill_due_date(bill.due_day, ref, for_next_month=False)
+        existing.title = title
+        existing.notes = notes
+        existing.estimated_cost = bill.amount
+        existing.budget_category = bill.category
+        existing.scope = bill.scope
+        existing.owner = bill.owner
+        existing.assignee = bill.owner
+        existing.rrule = "monthly"
+        existing.start_date = due_d
+        existing.due_date = due_d
+        existing.save()
+        if existing.sync_to_google_calendar:
+            push_work_item_to_google(existing)
+        return existing
+
+    already_paid_this_month = WorkItem.objects.filter(
+        recurring_bill=bill,
+        status=WorkItem.STATUS_DONE,
+        due_date__year=today.year,
+        due_date__month=today.month,
+    ).exists()
+    due_d = compute_bill_due_date(bill.due_day, today, for_next_month=already_paid_this_month)
+
+    return WorkItem.objects.create(
+        household=bill.household,
+        owner=bill.owner,
+        assignee=bill.owner,
+        scope=bill.scope,
+        recurring_bill=bill,
+        title=title,
+        notes=notes,
+        status=WorkItem.STATUS_TODO,
+        priority="high",
+        start_date=due_d,
+        due_date=due_d,
+        rrule="monthly",
+        estimated_cost=bill.amount,
+        budget_category=bill.category,
+        sync_to_google_calendar=False,
+    )
+
+
+def ensure_household_bill_tasks(household) -> int:
+    """Ensure every active RecurringBill with a due_day has an open payment task."""
+    created = 0
+    bills = RecurringBill.objects.filter(
+        household=household, is_active=True, due_day__isnull=False
+    ).select_related("category", "owner")
+    open_bill_ids = set(
+        WorkItem.objects.filter(
+            household=household,
+            recurring_bill__isnull=False,
+            completed_at__isnull=True,
+        )
+        .exclude(status=WorkItem.STATUS_DONE)
+        .values_list("recurring_bill_id", flat=True)
+    )
+    for bill in bills:
+        if bill.id not in open_bill_ids:
+            if sync_bill_task(bill) is not None:
+                created += 1
+    return created
 
 
 def compute_next_due_date(current_date: date | None, rrule: str) -> date:
@@ -48,10 +145,18 @@ def complete_work_item(
     work_item.save()
 
     tx = None
+    bill = work_item.recurring_bill
     final_cost = actual_cost if actual_cost is not None else work_item.estimated_cost
-    if log_to_budget and final_cost is not None and final_cost > 0:
+    if bill:
+        # Recurring bills are already counted in category caps & totals; update flexible amounts without double-logging.
+        if actual_cost is not None and actual_cost > 0 and actual_cost != bill.amount:
+            bill.amount = actual_cost
+            bill.save(update_fields=["amount", "updated_at"])
+    elif log_to_budget and final_cost is not None and final_cost > 0:
         tx = Transaction.objects.create(
             household=work_item.household,
+            owner=work_item.owner or actor,
+            scope=work_item.scope,
             category=work_item.budget_category,
             sinking_fund=work_item.sinking_fund,
             work_item=work_item,
@@ -70,10 +175,20 @@ def complete_work_item(
 
     next_item = None
     if work_item.rrule:
-        next_due = compute_next_due_date(work_item.due_date, work_item.rrule)
+        if bill and bill.due_day:
+            next_due = compute_bill_due_date(
+                bill.due_day, work_item.due_date or timezone.localdate(), for_next_month=True
+            )
+            next_est = bill.amount
+        else:
+            next_due = compute_next_due_date(work_item.due_date, work_item.rrule)
+            next_est = work_item.estimated_cost
         next_item = WorkItem.objects.create(
             household=work_item.household,
+            owner=work_item.owner,
+            scope=work_item.scope,
             parent=work_item.parent,
+            recurring_bill=bill,
             title=work_item.title,
             notes=work_item.notes,
             status=WorkItem.STATUS_TODO,
@@ -82,7 +197,7 @@ def complete_work_item(
             due_date=next_due,
             due_time=work_item.due_time,
             rrule=work_item.rrule,
-            estimated_cost=work_item.estimated_cost,
+            estimated_cost=next_est,
             budget_category=work_item.budget_category,
             sinking_fund=work_item.sinking_fund,
             assignee=work_item.assignee,

@@ -543,4 +543,139 @@ class HearthTestSuite(TestCase):
             self.assertEqual(payload["merchant"], "Costco")
             self.assertEqual(payload["amount"], "142.37")
 
+    def test_recurring_bill_syncs_to_task_homepage_and_notifications(self):
+        from core.services.notifications import run_due_reminders
+
+        today = timezone.localdate()
+        cat_bills = BudgetCategory.objects.get(household=self.sanderson, name="Utilities & Bills")
+        c = Client()
+        c.force_login(self.user_a)
+
+        # Create a shared fixed bill and a personal flexible bill both due today
+        c.post(
+            reverse("bill_create"),
+            {
+                "name": "Internet",
+                "amount": "80.00",
+                "bill_type": "fixed",
+                "category_id": cat_bills.id,
+                "due_day": str(today.day),
+                "scope": SCOPE_HOUSEHOLD,
+            },
+        )
+        c.post(
+            reverse("bill_create"),
+            {
+                "name": "Electric",
+                "amount": "140.00",
+                "bill_type": "flexible",
+                "category_id": cat_bills.id,
+                "due_day": str(today.day),
+                "scope": SCOPE_PERSONAL,
+            },
+        )
+
+        internet_bill = RecurringBill.objects.get(household=self.sanderson, name="Internet")
+        electric_bill = RecurringBill.objects.get(household=self.sanderson, name="Electric")
+        internet_task = WorkItem.objects.get(recurring_bill=internet_bill, completed_at__isnull=True)
+        electric_task = WorkItem.objects.get(recurring_bill=electric_bill, completed_at__isnull=True)
+
+        self.assertEqual(internet_task.due_date, today)
+        self.assertEqual(internet_task.title, "Pay Internet")
+        self.assertEqual(internet_task.estimated_cost, Decimal("80.00"))
+        self.assertEqual(electric_task.scope, SCOPE_PERSONAL)
+
+        # Both due-today bill tasks appear in Home Today's Focus
+        home_resp = c.get(reverse("home"))
+        self.assertEqual(home_resp.status_code, 200)
+        self.assertContains(home_resp, "Pay Internet")
+        self.assertContains(home_resp, "Pay Electric")
+        self.assertContains(home_resp, "💳 Bill")
+
+        # Notifications: personal bill should NOT post to shared household Discord webhook
+        self.sanderson.discord_webhook_url = "https://discord.com/api/webhooks/test/123"
+        self.sanderson.save(update_fields=["discord_webhook_url"])
+        with patch("core.services.notifications.send_discord_webhook", return_value=True) as mock_discord:
+            sent = run_due_reminders()
+            self.assertGreaterEqual(sent, 1)
+            titles = [call.args[1] for call in mock_discord.call_args_list]
+            self.assertTrue(any("Pay Internet" in t for t in titles))
+            self.assertFalse(any("Pay Electric" in t for t in titles))
+
+        # Completing the flexible bill updates its monthly amount, schedules next month, and creates NO duplicate Transaction
+        c.post(
+            reverse("task_complete", args=[electric_task.id]),
+            {"log_to_budget": "1", "actual_cost": "155.25", "next": "/"},
+        )
+        electric_bill.refresh_from_db()
+        self.assertEqual(electric_bill.amount, Decimal("155.25"))
+        self.assertEqual(Transaction.objects.filter(work_item=electric_task).count(), 0)
+        next_electric = WorkItem.objects.get(recurring_bill=electric_bill, completed_at__isnull=True)
+        self.assertGreater(next_electric.due_date, today)
+        self.assertEqual(next_electric.estimated_cost, Decimal("155.25"))
+
+    def test_personal_income_and_household_income_aggregation(self):
+        user_b = User.objects.create_user(username="roommate_b", email="b@example.com", is_approved=True)
+        HouseholdMembership.objects.create(user=user_b, household=self.sanderson, role=HouseholdMembership.ROLE_MEMBER)
+
+        c_a = Client()
+        c_a.force_login(self.user_a)
+        c_a.post(reverse("update_income"), {"monthly_income": "3200.00", "period": "M", "scope": "all"})
+
+        c_b = Client()
+        c_b.force_login(user_b)
+        c_b.post(reverse("update_income"), {"monthly_income": "2800.00", "period": "M", "scope": "personal"})
+
+        self.sanderson.refresh_from_db()
+        self.assertEqual(self.sanderson.monthly_income, Decimal("6000.00"))
+
+        ov_a_personal = compute_budget_overview(self.sanderson, period="M", scope="personal", user=self.user_a)
+        self.assertEqual(ov_a_personal["income"], Decimal("3200.00"))
+        ov_b_personal = compute_budget_overview(self.sanderson, period="M", scope="personal", user=user_b)
+        self.assertEqual(ov_b_personal["income"], Decimal("2800.00"))
+        ov_household = compute_budget_overview(self.sanderson, period="M", scope="all", user=self.user_a)
+        self.assertEqual(ov_household["income"], Decimal("6000.00"))
+        self.assertEqual(len(ov_household["member_incomes"]), 2)
+
+    def test_home_and_budget_render_svg_donut_data_and_uncategorized(self):
+        cat_bills = BudgetCategory.objects.get(household=self.sanderson, name="Utilities & Bills")
+        RecurringBill.objects.create(
+            household=self.sanderson,
+            owner=self.user_a,
+            scope=SCOPE_HOUSEHOLD,
+            category=cat_bills,
+            name="Power",
+            bill_type=RecurringBill.BILL_FIXED,
+            amount=Decimal("480.99"),
+            due_day=5,
+        )
+        RecurringBill.objects.create(
+            household=self.sanderson,
+            owner=self.user_a,
+            scope=SCOPE_HOUSEHOLD,
+            category=None,
+            name="Mystery Bill",
+            bill_type=RecurringBill.BILL_FIXED,
+            amount=Decimal("500.00"),
+            due_day=10,
+        )
+        ov = compute_budget_overview(self.sanderson, period="M", scope="all", user=self.user_a)
+        cat_names = [c["name"] for c in ov["categories"]]
+        self.assertIn("Uncategorized", cat_names)
+        self.assertTrue(any(s["label"] == "Uncategorized" for s in ov["pie_charts"]["categories"]))
+
+        c = Client()
+        c.force_login(self.user_a)
+        r_home = c.get(reverse("home"))
+        self.assertEqual(r_home.status_code, 200)
+        self.assertContains(r_home, "hearth-home-pie-data")
+        self.assertContains(r_home, "renderHearthDonutSvg")
+
+        r_budget = c.get(reverse("budget"))
+        self.assertEqual(r_budget.status_code, 200)
+        self.assertContains(r_budget, "hearth-pie-data")
+        self.assertContains(r_budget, "budgetPieSvg")
+        self.assertNotContains(r_budget, '<path :d="seg.d"')
+
+
 

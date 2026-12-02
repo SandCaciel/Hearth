@@ -9,7 +9,8 @@ import httpx
 from django.conf import settings
 from django.utils import timezone
 
-from core.models import Household, NotificationLog, PushSubscription, VapidConfig, WorkItem
+from core.models import Household, NotificationLog, PushSubscription, SCOPE_PERSONAL, VapidConfig, WorkItem
+from core.services.recurrence import ensure_household_bill_tasks
 
 logger = logging.getLogger(__name__)
 
@@ -100,12 +101,15 @@ def send_household_alert(
     if dedupe_key and NotificationLog.objects.filter(dedupe_key=dedupe_key).exists():
         return sent
 
+    is_personal = bool(work_item and work_item.scope == SCOPE_PERSONAL and work_item.owner_id)
     subs = PushSubscription.objects.filter(household=household)
+    if is_personal:
+        subs = subs.filter(user_id=work_item.owner_id)
     for sub in subs:
         if send_webpush(sub, title, body, url=url):
             sent["webpush"] += 1
 
-    if household.discord_webhook_url:
+    if household.discord_webhook_url and not is_personal:
         if send_discord_webhook(household.discord_webhook_url, title, body):
             sent["discord"] += 1
 
@@ -126,6 +130,8 @@ def send_household_alert(
 
 def run_due_reminders() -> int:
     """Scan open WorkItems due today/overdue and dispatch reminders."""
+    for hh in Household.objects.all():
+        ensure_household_bill_tasks(hh)
     today = timezone.localdate()
     soon = today + timedelta(days=1)
     items = (

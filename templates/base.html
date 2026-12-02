@@ -259,6 +259,127 @@
         if (onStatus) onStatus('offline');
       }
     }
+
+    window.hearthPieSegments = function(slices) {
+      const clean = (slices || []).filter(s => Number(s && s.value) > 0);
+      const total = clean.reduce((a, b) => a + Number(b.value || 0), 0);
+      if (!total) return [];
+      let startAngle = -Math.PI / 2;
+      return clean.map((s) => {
+        const val = Number(s.value || 0);
+        const frac = val / total;
+        const angle = frac * Math.PI * 2;
+        const endAngle = startAngle + angle;
+        const seg = { ...s, value: val, frac, pct: Math.round(frac * 100), startAngle, endAngle };
+        startAngle = endAngle;
+        return seg;
+      });
+    };
+
+    window.renderHearthDonutSvg = function(svgEl, segments, activeKey, onSelect, opts) {
+      if (!svgEl) return;
+      const NS = 'http://www.w3.org/2000/svg';
+      while (svgEl.firstChild) svgEl.removeChild(svgEl.firstChild);
+      if (!segments || !segments.length) return;
+
+      const cfg = Object.assign({ size: 240, outerR: 102, innerR: 58, compact: false }, opts || {});
+      const cx = cfg.size / 2;
+      const cy = cfg.size / 2;
+      const total = segments.reduce((a, b) => a + b.value, 0);
+      const active = segments.find(s => s.key === activeKey) || segments[0];
+
+      if (segments.length === 1) {
+        const seg = segments[0];
+        const ringR = (cfg.outerR + cfg.innerR) / 2;
+        const ring = document.createElementNS(NS, 'circle');
+        ring.setAttribute('cx', cx);
+        ring.setAttribute('cy', cy);
+        ring.setAttribute('r', ringR);
+        ring.setAttribute('fill', 'none');
+        ring.setAttribute('stroke', seg.color);
+        ring.setAttribute('stroke-width', String(cfg.outerR - cfg.innerR));
+        ring.style.cursor = 'pointer';
+        if (onSelect) {
+          ring.addEventListener('mouseenter', () => onSelect(seg));
+          ring.addEventListener('click', () => onSelect(seg));
+        }
+        svgEl.appendChild(ring);
+      } else {
+        segments.forEach((seg) => {
+          const x1 = cx + cfg.outerR * Math.cos(seg.startAngle);
+          const y1 = cy + cfg.outerR * Math.sin(seg.startAngle);
+          const x2 = cx + cfg.outerR * Math.cos(seg.endAngle);
+          const y2 = cy + cfg.outerR * Math.sin(seg.endAngle);
+          const ix1 = cx + cfg.innerR * Math.cos(seg.endAngle);
+          const iy1 = cy + cfg.innerR * Math.sin(seg.endAngle);
+          const ix2 = cx + cfg.innerR * Math.cos(seg.startAngle);
+          const iy2 = cy + cfg.innerR * Math.sin(seg.startAngle);
+          const largeArc = (seg.endAngle - seg.startAngle) > Math.PI ? 1 : 0;
+
+          const d = [
+            `M ${x1.toFixed(2)} ${y1.toFixed(2)}`,
+            `A ${cfg.outerR} ${cfg.outerR} 0 ${largeArc} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`,
+            `L ${ix1.toFixed(2)} ${iy1.toFixed(2)}`,
+            `A ${cfg.innerR} ${cfg.innerR} 0 ${largeArc} 0 ${ix2.toFixed(2)} ${iy2.toFixed(2)}`,
+            'Z'
+          ].join(' ');
+
+          const path = document.createElementNS(NS, 'path');
+          path.setAttribute('d', d);
+          path.setAttribute('fill', seg.color);
+          path.setAttribute('stroke', 'var(--h-card)');
+          path.setAttribute('stroke-width', '2');
+          path.setAttribute('opacity', active && active.key !== seg.key ? '0.42' : '1');
+          path.style.cursor = 'pointer';
+          path.style.transition = 'opacity 150ms ease';
+          if (onSelect) {
+            path.addEventListener('mouseenter', () => onSelect(seg));
+            path.addEventListener('click', () => onSelect(seg));
+          }
+          svgEl.appendChild(path);
+        });
+      }
+
+      const hole = document.createElementNS(NS, 'circle');
+      hole.setAttribute('cx', cx);
+      hole.setAttribute('cy', cy);
+      hole.setAttribute('r', String(cfg.innerR - 1));
+      hole.setAttribute('fill', 'var(--h-card)');
+      svgEl.appendChild(hole);
+
+      const labelText = document.createElementNS(NS, 'text');
+      labelText.setAttribute('x', cx);
+      labelText.setAttribute('y', String(cy - (cfg.compact ? 11 : 12)));
+      labelText.setAttribute('text-anchor', 'middle');
+      labelText.setAttribute('fill', 'var(--h-muted)');
+      labelText.setAttribute('font-size', cfg.compact ? '10' : '11');
+      const rawLabel = active ? active.label : 'Total';
+      labelText.textContent = rawLabel.length > 16 ? rawLabel.slice(0, 15) + '…' : rawLabel;
+      svgEl.appendChild(labelText);
+
+      const valText = document.createElementNS(NS, 'text');
+      valText.setAttribute('x', cx);
+      valText.setAttribute('y', String(cy + (cfg.compact ? 7 : 8)));
+      valText.setAttribute('text-anchor', 'middle');
+      valText.setAttribute('fill', 'var(--h-text)');
+      valText.setAttribute('font-size', cfg.compact ? '15' : '18');
+      valText.setAttribute('font-weight', '700');
+      const displayVal = active ? active.value : total;
+      valText.textContent = '$' + displayVal.toFixed(2);
+      svgEl.appendChild(valText);
+
+      if (active) {
+        const pctText = document.createElementNS(NS, 'text');
+        pctText.setAttribute('x', cx);
+        pctText.setAttribute('y', String(cy + (cfg.compact ? 22 : 25)));
+        pctText.setAttribute('text-anchor', 'middle');
+        pctText.setAttribute('fill', active.color);
+        pctText.setAttribute('font-size', cfg.compact ? '10' : '11');
+        pctText.setAttribute('font-weight', '600');
+        pctText.textContent = `${active.pct}% of chart`;
+        svgEl.appendChild(pctText);
+      }
+    };
   </script>
   {% block scripts %}{% endblock %}
 </body>

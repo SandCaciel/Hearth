@@ -98,6 +98,7 @@ class HouseholdMembership(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="memberships")
     household = models.ForeignKey(Household, on_delete=models.CASCADE, related_name="memberships")
     role = models.CharField(max_length=16, choices=ROLE_CHOICES, default=ROLE_MEMBER)
+    monthly_income = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
     is_default = models.BooleanField(default=False)
     joined_at = models.DateTimeField(auto_now_add=True)
 
@@ -186,6 +187,9 @@ class WorkItem(models.Model):
     )
     sinking_fund = models.ForeignKey(
         "SinkingFund", on_delete=models.SET_NULL, null=True, blank=True, related_name="work_items"
+    )
+    recurring_bill = models.ForeignKey(
+        "RecurringBill", on_delete=models.CASCADE, null=True, blank=True, related_name="work_items"
     )
     assignee = models.ForeignKey(
         User, on_delete=models.SET_NULL, null=True, blank=True, related_name="assigned_work_items"

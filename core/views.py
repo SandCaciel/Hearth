@@ -10,7 +10,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
-from django.db.models import Q
+from django.db.models import Q, Sum
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -51,7 +51,7 @@ from core.services.mealie_service import (
 )
 from core.services.notifications import get_or_create_vapid_keys, send_household_alert
 from core.services.oidc_service import build_oidc_authorize_url, exchange_code_and_login
-from core.services.recurrence import complete_work_item
+from core.services.recurrence import complete_work_item, ensure_household_bill_tasks, sync_bill_task
 from core.services.traffic_cameras import WENTZVILLE_FORISTELL_CAMERAS, refresh_modot_corridor_cameras
 
 
@@ -240,13 +240,14 @@ def switch_household_view(request: HttpRequest, slug: str) -> HttpResponse:
 @login_required
 def home_view(request: HttpRequest) -> HttpResponse:
     hh = request.active_household
+    ensure_household_bill_tasks(hh)
     prefs = ensure_user_dashboard_prefs(request.user, hh)
     budget = compute_budget_overview(hh, period="M", scope="all", user=request.user)
 
     open_tasks_qs = apply_scope_filter(
         WorkItem.objects.filter(household=hh, completed_at__isnull=True)
         .exclude(status=WorkItem.STATUS_DONE)
-        .select_related("budget_category")
+        .select_related("budget_category", "recurring_bill")
         .order_by("due_date", "-created_at"),
         "all",
         request.user,
@@ -291,6 +292,7 @@ def home_view(request: HttpRequest) -> HttpResponse:
 @login_required
 def tasks_view(request: HttpRequest) -> HttpResponse:
     hh = request.active_household
+    ensure_household_bill_tasks(hh)
     view_mode = request.GET.get("view", "checklist")
     if view_mode not in ("checklist", "kanban", "gantt"):
         view_mode = "checklist"
@@ -301,7 +303,7 @@ def tasks_view(request: HttpRequest) -> HttpResponse:
     all_items = list(
         apply_scope_filter(
             WorkItem.objects.filter(household=hh)
-            .select_related("budget_category", "parent", "sinking_fund")
+            .select_related("budget_category", "parent", "sinking_fund", "recurring_bill")
             .order_by("due_date", "-created_at"),
             scope,
             request.user,
@@ -524,11 +526,28 @@ def update_income_view(request: HttpRequest) -> HttpResponse:
     if income is None:
         messages.error(request, "Please enter a valid non-negative monthly income.")
     else:
-        hh.monthly_income = income
+        default_role = HouseholdMembership.ROLE_ADMIN if request.user.is_superuser else HouseholdMembership.ROLE_MEMBER
+        membership, _ = HouseholdMembership.objects.get_or_create(
+            user=request.user,
+            household=hh,
+            defaults={"role": default_role},
+        )
+        membership.monthly_income = income
+        membership.save(update_fields=["monthly_income"])
+
+        total_hh_income = (
+            HouseholdMembership.objects.filter(household=hh).aggregate(total=Sum("monthly_income"))["total"]
+            or Decimal("0.00")
+        ).quantize(Decimal("0.01"))
+        hh.monthly_income = total_hh_income
         hh.save(update_fields=["monthly_income"])
-        messages.success(request, f"Updated {hh.name} monthly income to ${income}.")
+        messages.success(
+            request,
+            f"Updated your personal monthly income to ${income} ({hh.name} household total: ${total_hh_income}/mo).",
+        )
     period = request.POST.get("period", "M")
-    return redirect(f"{reverse('budget')}?tab=overview&period={period}")
+    scope = request.POST.get("scope", "all")
+    return redirect(f"{reverse('budget')}?tab=overview&period={period}&scope={scope}")
 
 
 @login_required
@@ -545,6 +564,12 @@ def bill_create_view(request: HttpRequest) -> HttpResponse:
         bill_type = RecurringBill.BILL_FIXED
     cat_id = request.POST.get("category_id")
     cat = BudgetCategory.objects.filter(household=hh, id=cat_id).first() if cat_id else None
+    if not cat:
+        cat = (
+            BudgetCategory.objects.filter(household=hh)
+            .filter(Q(name__icontains="bill") | Q(name__icontains="utilit"))
+            .first()
+        )
     due_day = None
     try:
         d = int(request.POST.get("due_day") or 0)
@@ -556,7 +581,7 @@ def bill_create_view(request: HttpRequest) -> HttpResponse:
     if scope not in (SCOPE_HOUSEHOLD, SCOPE_PERSONAL):
         scope = SCOPE_HOUSEHOLD
 
-    RecurringBill.objects.create(
+    bill = RecurringBill.objects.create(
         household=hh,
         owner=request.user,
         scope=scope,
@@ -567,6 +592,7 @@ def bill_create_view(request: HttpRequest) -> HttpResponse:
         due_day=due_day,
         notes=request.POST.get("notes", ""),
     )
+    sync_bill_task(bill)
     messages.success(request, f"Added recurring bill '{name}' (${amount}/mo).")
     return redirect(reverse("budget") + "?tab=bills")
 
@@ -598,6 +624,7 @@ def bill_edit_view(request: HttpRequest, bill_id: int) -> HttpResponse:
         bill.scope = scope
     bill.notes = request.POST.get("notes", bill.notes)
     bill.save()
+    sync_bill_task(bill)
     messages.success(request, f"Updated '{bill.name}' (${bill.amount}/mo).")
     return redirect(reverse("budget") + "?tab=bills")
 
@@ -607,6 +634,8 @@ def bill_edit_view(request: HttpRequest, bill_id: int) -> HttpResponse:
 def bill_delete_view(request: HttpRequest, bill_id: int) -> HttpResponse:
     hh = request.active_household
     bill = get_object_or_404(RecurringBill, household=hh, id=bill_id)
+    for wi in bill.work_items.all():
+        delete_work_item_from_google(wi)
     bill.delete()
     messages.info(request, "Recurring bill removed.")
     return redirect(reverse("budget") + "?tab=bills")

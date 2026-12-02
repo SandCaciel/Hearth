@@ -38,7 +38,7 @@ from core.services.mealie_service import (
     toggle_shopping_item,
 )
 from core.services.notifications import send_household_alert
-from core.services.recurrence import complete_work_item
+from core.services.recurrence import complete_work_item, sync_bill_task
 from core.services.traffic_cameras import WENTZVILLE_FORISTELL_CAMERAS, refresh_modot_corridor_cameras
 
 
@@ -278,6 +278,7 @@ def get_household(request):
             "name": m.user.get_full_name() or m.user.username,
             "initials": m.user.display_initials(),
             "role": m.role,
+            "monthly_income": float(m.monthly_income),
         }
         for m in hh.memberships.select_related("user")
     ]
@@ -600,6 +601,7 @@ def create_bill(request, payload: BillIn):
         due_day=payload.due_day,
         notes=payload.notes,
     )
+    sync_bill_task(b)
     return {"id": b.id, "name": b.name, "bill_type": b.bill_type, "amount": float(b.amount)}
 
 
@@ -616,6 +618,7 @@ def update_bill(request, bill_id: int, payload: BillPatch):
     for f, v in data.items():
         setattr(b, f, v)
     b.save()
+    sync_bill_task(b)
     return {"id": b.id, "name": b.name, "bill_type": b.bill_type, "amount": float(b.amount)}
 
 
@@ -625,6 +628,8 @@ def delete_bill(request, bill_id: int):
     b = RecurringBill.objects.filter(household=hh, id=bill_id).first()
     if not b:
         raise HttpError(404, "Bill not found")
+    for wi in b.work_items.all():
+        delete_work_item_from_google(wi)
     b.delete()
     return {"deleted": True}
 
