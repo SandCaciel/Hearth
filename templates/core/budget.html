@@ -225,6 +225,7 @@
             <div class="min-w-0">
               <div class="font-medium text-sm truncate">{{ b.name }}</div>
               <div class="flex flex-wrap items-center gap-1.5 mt-0.5 h-muted">
+                {% if b.debt_account_id %}<span class="px-1.5 py-0.5 rounded text-[11px] font-medium" style="background:var(--h-coral-soft);color:var(--h-coral);">🏦 Debt</span>{% endif %}
                 <span class="px-1.5 py-0.5 rounded text-[11px] font-medium" style="background:{{ b.category_color }}22;color:{{ b.category_color }};">{{ b.category_name }}</span>
                 {% if b.due_day %}<span>· Day {{ b.due_day }} (Task)</span>{% endif %}
                 <span>· {{ b.scope|title }}</span>
@@ -260,6 +261,7 @@
             <div class="min-w-0">
               <div class="font-medium text-sm truncate">{{ b.name }}</div>
               <div class="flex flex-wrap items-center gap-1.5 mt-0.5 h-muted">
+                {% if b.debt_account_id %}<span class="px-1.5 py-0.5 rounded text-[11px] font-medium" style="background:var(--h-coral-soft);color:var(--h-coral);">🏦 Debt</span>{% endif %}
                 <span class="px-1.5 py-0.5 rounded text-[11px] font-medium" style="background:{{ b.category_color }}22;color:{{ b.category_color }};">{{ b.category_name }}</span>
                 {% if b.due_day %}<span>· Day {{ b.due_day }} (Task)</span>{% endif %}
                 <span>· {{ b.scope|title }}</span>
@@ -282,9 +284,17 @@
     </div>
 
   {% elif sub_tab == 'categories' %}
-    <div class="flex justify-between items-center">
-      <span class="text-xs h-muted">Tap a category to inspect its recurring bills &amp; one-time expenses</span>
-      <button @click="showCat = true" type="button" class="text-xs px-3 py-1.5 rounded-xl h-card font-medium" style="color:var(--h-amber);">+ Add Category</button>
+    <div class="flex flex-wrap justify-between items-center gap-2">
+      <div class="text-xs h-muted">Tap a category to inspect its assigned bills &amp; one-time expenses (each bill counts in its own category).</div>
+      <button @click="showCat = true" type="button" class="text-xs px-3 py-1.5 rounded-xl h-card font-medium flex-shrink-0" style="color:var(--h-amber);">+ Add Category</button>
+    </div>
+    <div class="h-card-alt rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+      <span class="h-muted">All Categories Combined ({{ budget.period_label }}):</span>
+      <div class="flex flex-wrap items-center gap-3 font-medium">
+        <span>All Bills: <strong>${{ budget.bills_total }}</strong></span>
+        <span>Ledger: <strong>${{ budget.one_time_total }}</strong></span>
+        <span style="color:var(--h-amber);">Total Spent: <strong>${{ budget.total_spent }}</strong> / ${{ budget.total_cap }}</span>
+      </div>
     </div>
     <div class="grid sm:grid-cols-2 gap-3">
       {% for c in budget.categories %}
@@ -300,12 +310,12 @@
         <div class="h-2 rounded-full overflow-hidden" style="background:var(--h-card-alt);">
           <div class="h-full rounded-full" style="width:{% if c.pct > 100 %}100{% else %}{{ c.pct }}{% endif %}%;background:{% if c.over %}var(--h-coral){% else %}{{ c.color }}{% endif %};"></div>
         </div>
-        <div class="flex justify-between items-center text-xs h-muted tabular-nums">
-          <span>Bills: ${{ c.bills_spent }} · Ledger: ${{ c.one_time_spent }} / ${{ c.cap }}</span>
+        <div class="flex flex-wrap justify-between items-center gap-2 text-xs h-muted tabular-nums">
+          <span><strong style="color:var(--h-text);">${{ c.spent }}</strong> / ${{ c.cap }} <span class="text-[11px]">(Bills ${{ c.bills_spent }} · Ledger ${{ c.one_time_spent }})</span></span>
           <div class="flex items-center gap-1.5">
             {% if c.id %}
             <button type="button"
-              @click="editCat = { id: {{ c.id }}, name: '{{ c.name|escapejs }}', cap: '{{ c.cap }}', color: '{{ c.color|escapejs }}', mealie: {{ c.mealie_linked|yesno:'true,false' }} }"
+              @click="editCat = { id: {{ c.id }}, name: '{{ c.name|escapejs }}', cap: '{{ c.monthly_cap }}', color: '{{ c.color|escapejs }}', mealie: {{ c.mealie_linked|yesno:'true,false' }} }"
               class="px-2 py-0.5 rounded h-card-alt font-medium" style="color:var(--h-amber);">Edit</button>
             <form method="post" action="{% url 'category_delete' c.id %}" onsubmit="return confirm('Delete category {{ c.name|escapejs }}?')">
               {% csrf_token %}
@@ -446,6 +456,8 @@
               <div class="text-sm font-semibold truncate">{{ d.name }}</div>
               <div class="flex flex-wrap items-center gap-1.5 mt-0.5 text-xs h-muted">
                 <span class="px-1.5 py-0.5 rounded text-[11px] font-medium" style="background:var(--h-coral-soft);color:var(--h-coral);">{{ d.get_debt_type_display }}</span>
+                {% if d.sync_to_bills and d.current_balance > 0 and d.minimum_payment > 0 %}<span class="px-1.5 py-0.5 rounded text-[11px] font-medium" style="background:var(--h-sky-soft);color:var(--h-sky);">💳 Synced to Bills</span>{% endif %}
+                {% if d.category %}<span class="px-1.5 py-0.5 rounded text-[11px]" style="background:{{ d.category.color }}22;color:{{ d.category.color }};">{{ d.category.name }}</span>{% endif %}
                 {% if d.apr %}<span class="tabular-nums">· {{ d.apr }}% APR</span>{% endif %}
                 {% if d.due_day %}<span>· Due Day {{ d.due_day }}</span>{% endif %}
                 <span>· {{ d.scope|title }}</span>
@@ -473,7 +485,7 @@
             </form>
             {% endif %}
             <button type="button" @click="showPay = !showPay" class="text-xs px-2 py-1 rounded-lg h-card-alt">Custom Pay</button>
-            <button type="button" @click="editDebt = { id: {{ d.id }}, name: '{{ d.name|escapejs }}', type: '{{ d.debt_type }}', current: '{{ d.current_balance }}', original: '{{ d.original_balance|default:'' }}', apr: '{{ d.apr|default:'' }}', minPay: '{{ d.minimum_payment }}', dueDay: '{{ d.due_day|default:'' }}', scope: '{{ d.scope }}', notes: '{{ d.notes|escapejs }}' }" class="text-xs px-2 py-1 rounded-lg h-card-alt" style="color:var(--h-amber);">Edit</button>
+            <button type="button" @click="editDebt = { id: {{ d.id }}, name: '{{ d.name|escapejs }}', type: '{{ d.debt_type }}', current: '{{ d.current_balance }}', original: '{{ d.original_balance|default:'' }}', apr: '{{ d.apr|default:'' }}', minPay: '{{ d.minimum_payment }}', dueDay: '{{ d.due_day|default:'' }}', catId: '{{ d.category_id|default:'' }}', syncToBills: {{ d.sync_to_bills|yesno:'true,false' }}, scope: '{{ d.scope }}', notes: '{{ d.notes|escapejs }}' }" class="text-xs px-2 py-1 rounded-lg h-card-alt" style="color:var(--h-amber);">Edit</button>
             <form method="post" action="{% url 'debt_delete' d.id %}" onsubmit="return confirm('Delete debt account {{ d.name|escapejs }}?')">
               {% csrf_token %}
               <button type="submit" class="text-xs px-2 py-1 rounded-lg h-card-alt h-muted hover:text-rose-400">✕</button>
@@ -667,7 +679,7 @@
           <input name="amount" type="number" step="0.01" required :value="editBill.amount" class="w-full px-3 py-2 rounded-xl h-card-alt tabular-nums outline-none" />
         </div>
         <div class="grid grid-cols-3 gap-2">
-          <select name="category_id" class="col-span-2 px-3 py-2 rounded-xl h-card-alt outline-none">
+          <select name="category_id" x-init="$el.value = String(editBill.catId)" class="col-span-2 px-3 py-2 rounded-xl h-card-alt outline-none">
             {% for c in budget.categories %}
             {% if c.id %}<option value="{{ c.id }}" :selected="String(editBill.catId) === '{{ c.id }}'">{{ c.name }}</option>{% endif %}
             {% endfor %}
@@ -849,6 +861,16 @@
           <input name="minimum_payment" type="number" step="0.01" value="0.00" placeholder="Min Pay ($)" class="w-full px-2.5 py-2 rounded-xl h-card-alt tabular-nums outline-none" />
           <input name="due_day" type="number" min="1" max="31" placeholder="Due Day" class="w-full px-2.5 py-2 rounded-xl h-card-alt tabular-nums outline-none" />
         </div>
+        <select name="category_id" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none">
+          {% for c in budget.categories %}
+          {% if c.id %}<option value="{{ c.id }}" {% if 'bill' in c.name|lower or 'utilit' in c.name|lower %}selected{% endif %}>Category: {{ c.name }}</option>{% endif %}
+          {% endfor %}
+        </select>
+        <input type="hidden" name="sync_to_bills_present" value="1" />
+        <label class="flex items-center gap-2 cursor-pointer text-xs h-muted">
+          <input type="checkbox" name="sync_to_bills" value="1" checked class="accent-sky-400" />
+          <span>Sync monthly payment to Bills &amp; Tasks automatically</span>
+        </label>
         <button type="submit" class="w-full py-2.5 rounded-xl font-semibold text-white" style="background:var(--h-coral);">Save Debt</button>
       </form>
     </div>
@@ -881,6 +903,16 @@
           <div><label class="h-muted block mb-1">Min Pay ($)</label><input name="minimum_payment" type="number" step="0.01" :value="editDebt.minPay" class="w-full px-2.5 py-2 rounded-xl h-card-alt tabular-nums outline-none" /></div>
           <div><label class="h-muted block mb-1">Due Day</label><input name="due_day" type="number" min="1" max="31" :value="editDebt.dueDay" class="w-full px-2.5 py-2 rounded-xl h-card-alt tabular-nums outline-none" /></div>
         </div>
+        <select name="category_id" x-init="$el.value = String(editDebt.catId)" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none">
+          {% for c in budget.categories %}
+          {% if c.id %}<option value="{{ c.id }}" :selected="String(editDebt.catId) === '{{ c.id }}'">Category: {{ c.name }}</option>{% endif %}
+          {% endfor %}
+        </select>
+        <input type="hidden" name="sync_to_bills_present" value="1" />
+        <label class="flex items-center gap-2 cursor-pointer text-xs h-muted">
+          <input type="checkbox" name="sync_to_bills" value="1" :checked="editDebt.syncToBills" class="accent-sky-400" />
+          <span>Sync monthly payment to Bills &amp; Tasks automatically</span>
+        </label>
         <button type="submit" class="w-full py-2.5 rounded-xl font-semibold text-white" style="background:var(--h-coral);">Update Debt</button>
       </form>
       </template>

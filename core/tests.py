@@ -832,5 +832,103 @@ class HearthTestSuite(TestCase):
         r_settings = c.get(reverse("settings"))
         self.assertContains(r_settings, 'id="ai-scanner"')
 
+    def test_debt_dynamic_sync_to_bills_tasks_and_payoff(self):
+        c = Client()
+        c.force_login(self.user_a)
+        cat_bills = BudgetCategory.objects.get(household=self.sanderson, name="Utilities & Bills")
+
+        # 1. Creating a DebtAccount with minimum_payment & due_day creates synced Bill + Task
+        c.post(
+            reverse("debt_create"),
+            {
+                "name": "Chase Sapphire",
+                "debt_type": DebtAccount.TYPE_CREDIT_CARD,
+                "current_balance": "1200.00",
+                "minimum_payment": "214.73",
+                "due_day": "15",
+                "scope": SCOPE_HOUSEHOLD,
+                "sync_to_bills_present": "1",
+                "sync_to_bills": "1",
+            },
+        )
+        debt = DebtAccount.objects.get(household=self.sanderson, name="Chase Sapphire")
+        bill = RecurringBill.objects.get(debt_account=debt)
+        self.assertTrue(bill.is_active)
+        self.assertEqual(bill.amount, Decimal("214.73"))
+        self.assertEqual(bill.category, cat_bills)
+        task = WorkItem.objects.get(recurring_bill=bill, completed_at__isnull=True)
+        self.assertEqual(task.title, "Pay Chase Sapphire")
+        self.assertEqual(task.estimated_cost, Decimal("214.73"))
+
+        # 2. Completing task with extra payment reduces balance, keeps minimum_payment, no duplicate Transaction
+        c.post(
+            reverse("task_complete", args=[task.id]),
+            {"log_to_budget": "1", "actual_cost": "300.00", "budget_category_id": cat_bills.id},
+        )
+        debt.refresh_from_db()
+        bill.refresh_from_db()
+        self.assertEqual(debt.current_balance, Decimal("900.00"))
+        self.assertEqual(debt.minimum_payment, Decimal("214.73"))
+        self.assertEqual(Transaction.objects.filter(household=self.sanderson).count(), 0)
+        self.assertEqual(WorkItem.objects.filter(recurring_bill=bill, completed_at__isnull=True).count(), 1)
+
+        # 3. Editing the synced bill updates DebtAccount; deleting it sets sync_to_bills=False
+        c.post(
+            reverse("bill_edit", args=[bill.id]),
+            {
+                "name": "Chase Freedom",
+                "bill_type": RecurringBill.BILL_FIXED,
+                "amount": "225.00",
+                "due_day": "20",
+                "category_id": cat_bills.id,
+                "scope": SCOPE_HOUSEHOLD,
+            },
+        )
+        debt.refresh_from_db()
+        self.assertEqual(debt.name, "Chase Freedom")
+        self.assertEqual(debt.minimum_payment, Decimal("225.00"))
+        self.assertEqual(debt.due_day, 20)
+
+        # 4. Paying off debt to $0.00 via task completion deactivates bill & stops spawning next month
+        next_task = WorkItem.objects.get(recurring_bill=bill, completed_at__isnull=True)
+        c.post(
+            reverse("task_complete", args=[next_task.id]),
+            {"log_to_budget": "1", "actual_cost": "900.00", "budget_category_id": cat_bills.id},
+        )
+        debt.refresh_from_db()
+        bill.refresh_from_db()
+        self.assertEqual(debt.current_balance, Decimal("0.00"))
+        self.assertFalse(bill.is_active)
+        self.assertEqual(WorkItem.objects.filter(recurring_bill=bill, completed_at__isnull=True).count(), 0)
+
+    def test_preexisting_debt_backfills_on_budget_load_and_respects_unsync(self):
+        c = Client()
+        c.force_login(self.user_a)
+        debt = DebtAccount.objects.create(
+            household=self.sanderson,
+            owner=self.user_a,
+            scope=SCOPE_HOUSEHOLD,
+            name="Preexisting Student Loan",
+            debt_type=DebtAccount.TYPE_STUDENT,
+            current_balance=Decimal("5000.00"),
+            minimum_payment=Decimal("185.00"),
+            due_day=10,
+            sync_to_bills=True,
+        )
+        # Loading Budget triggers ensure_household_debt_sync
+        r_cat = c.get(reverse("budget") + "?tab=categories")
+        self.assertEqual(r_cat.status_code, 200)
+        self.assertContains(r_cat, "All Bills:")
+        bill = RecurringBill.objects.get(debt_account=debt)
+        self.assertEqual(bill.amount, Decimal("185.00"))
+        self.assertTrue(WorkItem.objects.filter(recurring_bill=bill, completed_at__isnull=True).exists())
+
+        # Deleting the synced bill marks sync_to_bills=False so reload doesn't recreate it
+        c.post(reverse("bill_delete", args=[bill.id]))
+        debt.refresh_from_db()
+        self.assertFalse(debt.sync_to_bills)
+        c.get(reverse("budget") + "?tab=bills")
+        self.assertFalse(RecurringBill.objects.filter(debt_account=debt).exists())
+
 
 

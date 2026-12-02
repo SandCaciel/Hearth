@@ -53,7 +53,13 @@ from core.services.mealie_service import (
 )
 from core.services.notifications import get_or_create_vapid_keys, send_household_alert
 from core.services.oidc_service import build_oidc_authorize_url, exchange_code_and_login
-from core.services.recurrence import complete_work_item, ensure_household_bill_tasks, sync_bill_task
+from core.services.recurrence import (
+    complete_work_item,
+    ensure_household_bill_tasks,
+    ensure_household_debt_sync,
+    sync_bill_task,
+    sync_debt_bill_and_task,
+)
 from core.services.traffic_cameras import WENTZVILLE_FORISTELL_CAMERAS, refresh_modot_corridor_cameras
 
 
@@ -249,7 +255,7 @@ def home_view(request: HttpRequest) -> HttpResponse:
     open_tasks_qs = apply_scope_filter(
         WorkItem.objects.filter(household=hh, completed_at__isnull=True)
         .exclude(status=WorkItem.STATUS_DONE)
-        .select_related("budget_category", "recurring_bill")
+        .select_related("budget_category", "recurring_bill__debt_account")
         .order_by("due_date", "-created_at"),
         "all",
         request.user,
@@ -305,7 +311,7 @@ def tasks_view(request: HttpRequest) -> HttpResponse:
     all_items = list(
         apply_scope_filter(
             WorkItem.objects.filter(household=hh)
-            .select_related("budget_category", "parent", "sinking_fund", "recurring_bill")
+            .select_related("budget_category", "parent", "sinking_fund", "recurring_bill__debt_account")
             .order_by("due_date", "-created_at"),
             scope,
             request.user,
@@ -495,6 +501,7 @@ def task_delete_view(request: HttpRequest, task_id: int) -> HttpResponse:
 @login_required
 def budget_view(request: HttpRequest) -> HttpResponse:
     hh = request.active_household
+    ensure_household_debt_sync(hh)
     sub_tab = request.GET.get("tab", "overview")
     if sub_tab == "funds":
         sub_tab = "savings"
@@ -630,6 +637,14 @@ def bill_edit_view(request: HttpRequest, bill_id: int) -> HttpResponse:
         bill.scope = scope
     bill.notes = request.POST.get("notes", bill.notes)
     bill.save()
+    if bill.debt_account_id:
+        debt = bill.debt_account
+        debt.name = bill.name[:120]
+        debt.minimum_payment = bill.amount
+        debt.due_day = bill.due_day
+        debt.scope = bill.scope
+        debt.category = bill.category
+        debt.save(update_fields=["name", "minimum_payment", "due_day", "scope", "category", "updated_at"])
     sync_bill_task(bill)
     messages.success(request, f"Updated '{bill.name}' (${bill.amount}/mo).")
     return redirect(reverse("budget") + "?tab=bills")
@@ -640,6 +655,10 @@ def bill_edit_view(request: HttpRequest, bill_id: int) -> HttpResponse:
 def bill_delete_view(request: HttpRequest, bill_id: int) -> HttpResponse:
     hh = request.active_household
     bill = get_object_or_404(RecurringBill, household=hh, id=bill_id)
+    if bill.debt_account_id:
+        debt = bill.debt_account
+        debt.sync_to_bills = False
+        debt.save(update_fields=["sync_to_bills", "updated_at"])
     for wi in bill.work_items.all():
         delete_work_item_from_google(wi)
     bill.delete()
@@ -967,11 +986,25 @@ def debt_create_view(request: HttpRequest) -> HttpResponse:
     scope = request.POST.get("scope", SCOPE_HOUSEHOLD)
     if scope not in (SCOPE_HOUSEHOLD, SCOPE_PERSONAL):
         scope = SCOPE_HOUSEHOLD
+    cat_id = request.POST.get("category_id")
+    cat = BudgetCategory.objects.filter(household=hh, id=cat_id).first() if cat_id else None
+    if not cat:
+        cat = (
+            BudgetCategory.objects.filter(household=hh)
+            .filter(Q(name__icontains="bill") | Q(name__icontains="utilit"))
+            .first()
+        )
+    if request.POST.get("sync_to_bills_present") == "1":
+        sync_to_bills = request.POST.get("sync_to_bills") in ("1", "on", "true", "True")
+    else:
+        sync_to_bills = request.POST.get("sync_to_bills") != "0"
+
     if name:
-        DebtAccount.objects.create(
+        debt = DebtAccount.objects.create(
             household=hh,
             owner=request.user,
             scope=scope,
+            category=cat,
             name=name[:120],
             debt_type=debt_type,
             current_balance=cur,
@@ -979,8 +1012,10 @@ def debt_create_view(request: HttpRequest) -> HttpResponse:
             apr=apr,
             minimum_payment=min_pay,
             due_day=due_day,
+            sync_to_bills=sync_to_bills,
             notes=request.POST.get("notes", ""),
         )
+        sync_debt_bill_and_task(debt)
         messages.success(request, f"Added debt '{name}'.")
     return redirect(reverse("budget") + "?tab=debt")
 
@@ -1013,8 +1048,16 @@ def debt_edit_view(request: HttpRequest, debt_id: int) -> HttpResponse:
     scope = request.POST.get("scope")
     if scope in (SCOPE_HOUSEHOLD, SCOPE_PERSONAL):
         debt.scope = scope
+    cat_id = request.POST.get("category_id")
+    if cat_id is not None:
+        debt.category = BudgetCategory.objects.filter(household=hh, id=cat_id).first() if cat_id else None
+    if request.POST.get("sync_to_bills_present") == "1":
+        debt.sync_to_bills = request.POST.get("sync_to_bills") in ("1", "on", "true", "True")
+    elif "sync_to_bills" in request.POST:
+        debt.sync_to_bills = request.POST.get("sync_to_bills") not in ("0", "false", "False")
     debt.notes = request.POST.get("notes", debt.notes)
     debt.save()
+    sync_debt_bill_and_task(debt)
     messages.success(request, f"Updated '{debt.name}'.")
     return redirect(reverse("budget") + "?tab=debt")
 
@@ -1031,6 +1074,7 @@ def debt_payment_view(request: HttpRequest, debt_id: int) -> HttpResponse:
         amt = debt.minimum_payment
     debt.current_balance = max(Decimal("0.00"), debt.current_balance - amt)
     debt.save(update_fields=["current_balance", "updated_at"])
+    sync_debt_bill_and_task(debt)
     verb = "Paid" if amt >= 0 else "Added"
     messages.success(request, f"{verb} ${abs(amt)} {'toward' if amt >= 0 else 'to'} '{debt.name}'.")
     return redirect(reverse("budget") + "?tab=debt")
@@ -1041,6 +1085,10 @@ def debt_payment_view(request: HttpRequest, debt_id: int) -> HttpResponse:
 def debt_delete_view(request: HttpRequest, debt_id: int) -> HttpResponse:
     hh = request.active_household
     debt = get_object_or_404(DebtAccount, household=hh, id=debt_id)
+    bill = RecurringBill.objects.filter(debt_account=debt).first()
+    if bill:
+        for wi in bill.work_items.all():
+            delete_work_item_from_google(wi)
     debt.delete()
     messages.info(request, "Debt account deleted.")
     return redirect(reverse("budget") + "?tab=debt")

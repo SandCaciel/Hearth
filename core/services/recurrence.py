@@ -6,9 +6,10 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from dateutil.relativedelta import relativedelta
+from django.db.models import Q
 from django.utils import timezone
 
-from core.models import BudgetCategory, RecurringBill, SinkingFund, Transaction, WorkItem
+from core.models import BudgetCategory, DebtAccount, RecurringBill, SinkingFund, Transaction, WorkItem
 from core.services.google_calendar import delete_work_item_from_google, push_work_item_to_google
 
 
@@ -86,8 +87,77 @@ def sync_bill_task(bill: RecurringBill) -> WorkItem | None:
     )
 
 
+def sync_debt_bill_and_task(debt: DebtAccount) -> tuple[RecurringBill | None, WorkItem | None]:
+    """Keep a DebtAccount's monthly RecurringBill and recurring payment WorkItem in sync."""
+    should_be_active = bool(debt.sync_to_bills and debt.current_balance > 0 and debt.minimum_payment > 0)
+    bill = RecurringBill.objects.filter(debt_account=debt).first()
+    if not should_be_active:
+        if bill:
+            bill.is_active = False
+            bill.save(update_fields=["is_active", "updated_at"])
+            sync_bill_task(bill)
+        return bill, None
+
+    cat = debt.category or (
+        BudgetCategory.objects.filter(household=debt.household)
+        .filter(Q(name__icontains="bill") | Q(name__icontains="utilit"))
+        .first()
+    )
+    bill_amount = min(debt.minimum_payment, debt.current_balance).quantize(Decimal("0.01"))
+    notes = debt.notes or f"Synced monthly payment for {debt.name} ({debt.get_debt_type_display()})"
+    if bill:
+        bill.owner = debt.owner
+        bill.scope = debt.scope
+        bill.category = cat
+        bill.name = debt.name[:150]
+        bill.bill_type = RecurringBill.BILL_FIXED
+        bill.amount = bill_amount
+        bill.due_day = debt.due_day
+        bill.is_active = True
+        bill.notes = notes
+        bill.save()
+    else:
+        bill = RecurringBill.objects.create(
+            household=debt.household,
+            owner=debt.owner,
+            scope=debt.scope,
+            category=cat,
+            debt_account=debt,
+            name=debt.name[:150],
+            bill_type=RecurringBill.BILL_FIXED,
+            amount=bill_amount,
+            due_day=debt.due_day,
+            is_active=True,
+            notes=notes,
+        )
+    wi = sync_bill_task(bill)
+    return bill, wi
+
+
+def ensure_household_debt_sync(household) -> int:
+    """Ensure every active synced DebtAccount has its RecurringBill and due-day Task."""
+    synced = 0
+    debts = DebtAccount.objects.filter(
+        household=household,
+        sync_to_bills=True,
+        current_balance__gt=0,
+        minimum_payment__gt=0,
+    ).select_related("category", "owner")
+    existing_bills = {
+        b.debt_account_id: b
+        for b in RecurringBill.objects.filter(household=household, debt_account__isnull=False)
+    }
+    for debt in debts:
+        b = existing_bills.get(debt.id)
+        if b is None or not b.is_active:
+            sync_debt_bill_and_task(debt)
+            synced += 1
+    return synced
+
+
 def ensure_household_bill_tasks(household) -> int:
     """Ensure every active RecurringBill with a due_day has an open payment task."""
+    ensure_household_debt_sync(household)
     created = 0
     bills = RecurringBill.objects.filter(
         household=household, is_active=True, due_day__isnull=False
@@ -148,8 +218,23 @@ def complete_work_item(
     bill = work_item.recurring_bill
     final_cost = actual_cost if actual_cost is not None else work_item.estimated_cost
     if bill:
-        # Recurring bills are already counted in category caps & totals; update flexible amounts without double-logging.
-        if actual_cost is not None and actual_cost > 0 and actual_cost != bill.amount:
+        # Recurring bills are already counted in category caps & totals; do not double-log a Transaction.
+        if bill.debt_account_id:
+            debt = bill.debt_account
+            paid_amt = final_cost if (final_cost is not None and final_cost > 0) else bill.amount
+            debt.current_balance = max(
+                Decimal("0.00"), (debt.current_balance - paid_amt).quantize(Decimal("0.01"))
+            )
+            debt.save(update_fields=["current_balance", "updated_at"])
+            if debt.current_balance <= 0:
+                bill.is_active = False
+                bill.save(update_fields=["is_active", "updated_at"])
+            else:
+                next_amt = min(debt.minimum_payment, debt.current_balance).quantize(Decimal("0.01"))
+                if next_amt != bill.amount:
+                    bill.amount = next_amt
+                    bill.save(update_fields=["amount", "updated_at"])
+        elif actual_cost is not None and actual_cost > 0 and actual_cost != bill.amount:
             bill.amount = actual_cost
             bill.save(update_fields=["amount", "updated_at"])
     elif log_to_budget and final_cost is not None and final_cost > 0:
@@ -174,7 +259,7 @@ def complete_work_item(
     push_work_item_to_google(work_item)
 
     next_item = None
-    if work_item.rrule:
+    if work_item.rrule and not (bill and not bill.is_active):
         if bill and bill.due_day:
             next_due = compute_bill_due_date(
                 bill.due_day, work_item.due_date or timezone.localdate(), for_next_month=True

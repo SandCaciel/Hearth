@@ -303,6 +303,9 @@ class RecurringBill(models.Model):
     category = models.ForeignKey(
         BudgetCategory, on_delete=models.SET_NULL, null=True, blank=True, related_name="recurring_bills"
     )
+    debt_account = models.OneToOneField(
+        "DebtAccount", on_delete=models.CASCADE, null=True, blank=True, related_name="recurring_bill"
+    )
     name = models.CharField(max_length=150)
     bill_type = models.CharField(max_length=16, choices=BILL_TYPE_CHOICES, default=BILL_FIXED)
     amount = models.DecimalField(max_digits=12, decimal_places=2)
@@ -376,6 +379,9 @@ class DebtAccount(models.Model):
     household = models.ForeignKey(Household, on_delete=models.CASCADE, related_name="debt_accounts")
     owner = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="owned_debt_accounts")
     scope = models.CharField(max_length=16, choices=SCOPE_CHOICES, default=SCOPE_HOUSEHOLD)
+    category = models.ForeignKey(
+        BudgetCategory, on_delete=models.SET_NULL, null=True, blank=True, related_name="debt_accounts"
+    )
     name = models.CharField(max_length=120)
     debt_type = models.CharField(max_length=24, choices=TYPE_CHOICES, default=TYPE_CREDIT_CARD)
     current_balance = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
@@ -383,6 +389,7 @@ class DebtAccount(models.Model):
     apr = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
     minimum_payment = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
     due_day = models.PositiveSmallIntegerField(null=True, blank=True)
+    sync_to_bills = models.BooleanField(default=True)
     notes = models.TextField(blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 

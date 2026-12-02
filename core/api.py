@@ -6,6 +6,7 @@ from datetime import date, time as dt_time
 from decimal import Decimal
 from typing import Any, Optional
 
+from django.db.models import Q
 from django.utils import timezone
 from ninja import NinjaAPI, Schema
 from ninja.errors import HttpError
@@ -40,7 +41,12 @@ from core.services.mealie_service import (
     toggle_shopping_item,
 )
 from core.services.notifications import send_household_alert
-from core.services.recurrence import complete_work_item, sync_bill_task
+from core.services.recurrence import (
+    complete_work_item,
+    ensure_household_debt_sync,
+    sync_bill_task,
+    sync_debt_bill_and_task,
+)
 from core.services.traffic_cameras import WENTZVILLE_FORISTELL_CAMERAS, refresh_modot_corridor_cameras
 
 
@@ -245,6 +251,8 @@ class DebtAccountIn(Schema):
     apr: Optional[Decimal] = None
     minimum_payment: Decimal = Decimal("0.00")
     due_day: Optional[int] = None
+    category_id: Optional[int] = None
+    sync_to_bills: bool = True
     scope: str = SCOPE_HOUSEHOLD
     notes: str = ""
 
@@ -257,6 +265,8 @@ class DebtAccountPatch(Schema):
     apr: Optional[Decimal] = None
     minimum_payment: Optional[Decimal] = None
     due_day: Optional[int] = None
+    category_id: Optional[int] = None
+    sync_to_bills: Optional[bool] = None
     scope: Optional[str] = None
     notes: Optional[str] = None
 
@@ -468,8 +478,9 @@ def delete_task(request, task_id: int):
 
 @api.get("/budget/overview", auth=SessionOrBearerAuth())
 def budget_overview(request, period: str = "M"):
-    _, hh = _resolve_context(request)
-    ov = compute_budget_overview(hh, period=period)
+    user, hh = _resolve_context(request)
+    ensure_household_debt_sync(hh)
+    ov = compute_budget_overview(hh, period=period, scope="all", user=user)
     return {
         "period": ov["period"],
         "period_label": ov["period_label"],
@@ -621,6 +632,7 @@ def update_transaction(request, tx_id: int, payload: TransactionPatch):
 @api.get("/bills", auth=SessionOrBearerAuth())
 def list_bills(request):
     _, hh = _resolve_context(request)
+    ensure_household_debt_sync(hh)
     return [
         {
             "id": b.id,
@@ -629,6 +641,7 @@ def list_bills(request):
             "amount": float(b.amount),
             "due_day": b.due_day,
             "category_id": b.category_id,
+            "debt_account_id": b.debt_account_id,
             "scope": b.scope,
             "is_active": b.is_active,
             "notes": b.notes,
@@ -669,6 +682,14 @@ def update_bill(request, bill_id: int, payload: BillPatch):
     for f, v in data.items():
         setattr(b, f, v)
     b.save()
+    if b.debt_account_id:
+        debt = b.debt_account
+        debt.name = b.name[:120]
+        debt.minimum_payment = b.amount
+        debt.due_day = b.due_day
+        debt.scope = b.scope
+        debt.category = b.category
+        debt.save(update_fields=["name", "minimum_payment", "due_day", "scope", "category", "updated_at"])
     sync_bill_task(b)
     return {"id": b.id, "name": b.name, "bill_type": b.bill_type, "amount": float(b.amount)}
 
@@ -679,6 +700,10 @@ def delete_bill(request, bill_id: int):
     b = RecurringBill.objects.filter(household=hh, id=bill_id).first()
     if not b:
         raise HttpError(404, "Bill not found")
+    if b.debt_account_id:
+        debt = b.debt_account
+        debt.sync_to_bills = False
+        debt.save(update_fields=["sync_to_bills", "updated_at"])
     for wi in b.work_items.all():
         delete_work_item_from_google(wi)
     b.delete()
@@ -814,21 +839,32 @@ def list_debt_accounts(request):
             "apr": float(d.apr) if d.apr is not None else None,
             "minimum_payment": float(d.minimum_payment),
             "due_day": d.due_day,
+            "category_id": d.category_id,
+            "sync_to_bills": d.sync_to_bills,
+            "synced_bill_id": getattr(getattr(d, "recurring_bill", None), "id", None),
             "percent_paid": d.percent_paid,
             "scope": d.scope,
             "notes": d.notes,
         }
-        for d in DebtAccount.objects.filter(household=hh)
+        for d in DebtAccount.objects.filter(household=hh).select_related("recurring_bill")
     ]
 
 
 @api.post("/debts", auth=SessionOrBearerAuth())
 def create_debt_account(request, payload: DebtAccountIn):
     user, hh = _resolve_context(request, require_write=True)
+    cat = BudgetCategory.objects.filter(household=hh, id=payload.category_id).first() if payload.category_id else None
+    if not cat:
+        cat = (
+            BudgetCategory.objects.filter(household=hh)
+            .filter(Q(name__icontains="bill") | Q(name__icontains="utilit"))
+            .first()
+        )
     d = DebtAccount.objects.create(
         household=hh,
         owner=user,
         scope=payload.scope,
+        category=cat,
         name=payload.name.strip()[:120],
         debt_type=payload.debt_type,
         current_balance=payload.current_balance,
@@ -836,8 +872,10 @@ def create_debt_account(request, payload: DebtAccountIn):
         apr=payload.apr,
         minimum_payment=payload.minimum_payment,
         due_day=payload.due_day,
+        sync_to_bills=payload.sync_to_bills,
         notes=payload.notes,
     )
+    sync_debt_bill_and_task(d)
     return {"id": d.id, "name": d.name, "current_balance": float(d.current_balance)}
 
 
@@ -847,11 +885,14 @@ def patch_debt_account(request, debt_id: int, payload: DebtAccountPatch):
     d = DebtAccount.objects.filter(household=hh, id=debt_id).first()
     if not d:
         raise HttpError(404, "Debt account not found")
-    for field in ("name", "debt_type", "current_balance", "original_balance", "apr", "minimum_payment", "due_day", "scope", "notes"):
+    if payload.category_id is not None:
+        d.category = BudgetCategory.objects.filter(household=hh, id=payload.category_id).first() if payload.category_id else None
+    for field in ("name", "debt_type", "current_balance", "original_balance", "apr", "minimum_payment", "due_day", "sync_to_bills", "scope", "notes"):
         val = getattr(payload, field)
         if val is not None:
             setattr(d, field, val)
     d.save()
+    sync_debt_bill_and_task(d)
     return {"id": d.id, "name": d.name, "current_balance": float(d.current_balance), "percent_paid": d.percent_paid}
 
 
@@ -863,6 +904,7 @@ def pay_debt_account(request, debt_id: int, payload: ContributeIn):
         raise HttpError(404, "Debt account not found")
     d.current_balance = max(Decimal("0.00"), d.current_balance - payload.amount)
     d.save(update_fields=["current_balance", "updated_at"])
+    sync_debt_bill_and_task(d)
     return {"id": d.id, "current_balance": float(d.current_balance), "percent_paid": d.percent_paid}
 
 
@@ -872,6 +914,10 @@ def delete_debt_account(request, debt_id: int):
     d = DebtAccount.objects.filter(household=hh, id=debt_id).first()
     if not d:
         raise HttpError(404, "Debt account not found")
+    bill = RecurringBill.objects.filter(debt_account=d).first()
+    if bill:
+        for wi in bill.work_items.all():
+            delete_work_item_from_google(wi)
     d.delete()
     return {"deleted": True}
 
