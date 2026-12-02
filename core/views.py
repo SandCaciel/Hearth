@@ -717,10 +717,97 @@ def transaction_edit_view(request: HttpRequest, tx_id: int) -> HttpResponse:
     scope = request.POST.get("scope")
     if scope in (SCOPE_HOUSEHOLD, SCOPE_PERSONAL):
         tx.scope = scope
+    kind = request.POST.get("kind")
+    if kind in (Transaction.KIND_EXPENSE, Transaction.KIND_INCOME):
+        tx.kind = kind
     tx.notes = request.POST.get("notes", tx.notes)
     tx.save()
     messages.success(request, f"Updated '{tx.merchant}'.")
     return redirect(reverse("budget") + "?tab=ledger")
+
+
+@login_required
+@require_POST
+def deposit_create_view(request: HttpRequest) -> HttpResponse:
+    """Record an outside deposit or move funds from Savings / Sinking Fund into Spending Cash."""
+    hh = request.active_household
+    next_url = request.POST.get("next") or (reverse("budget") + "?tab=overview")
+    transfer_source = request.POST.get("transfer_source", "outside")
+    amount = _decimal_or_none(request.POST.get("amount"))
+    if amount is None or amount <= 0:
+        messages.error(request, "Please enter a positive deposit amount.")
+        return redirect(next_url)
+    amount = amount.quantize(Decimal("0.01"))
+    tx_date = _date_or_none(request.POST.get("date")) or timezone.localdate()
+    scope = request.POST.get("scope", SCOPE_HOUSEHOLD)
+    if scope not in (SCOPE_HOUSEHOLD, SCOPE_PERSONAL):
+        scope = SCOPE_HOUSEHOLD
+    merchant = request.POST.get("merchant", "").strip()
+    notes = request.POST.get("notes", "")
+
+    if transfer_source == "savings_account":
+        acc = get_object_or_404(SavingsAccount, household=hh, id=request.POST.get("savings_account_id"))
+        if amount > acc.balance:
+            messages.error(request, f"Only ${acc.balance} available in '{acc.name}'.")
+            return redirect(next_url)
+        acc.balance = (acc.balance - amount).quantize(Decimal("0.01"))
+        acc.save(update_fields=["balance", "updated_at"])
+        label = merchant or f"Transfer from {acc.name}"
+        Transaction.objects.create(
+            household=hh,
+            owner=request.user,
+            scope=scope,
+            kind=Transaction.KIND_INCOME,
+            savings_account=acc,
+            date=tx_date,
+            amount=amount,
+            merchant=label[:200],
+            source=Transaction.SOURCE_SAVINGS_TRANSFER,
+            notes=notes,
+            created_by=request.user,
+        )
+        messages.success(request, f"Moved ${amount} from '{acc.name}' into Spending Cash.")
+        return redirect(next_url)
+
+    if transfer_source == "sinking_fund":
+        sf = get_object_or_404(SinkingFund, household=hh, id=request.POST.get("sinking_fund_id"))
+        if amount > sf.current_balance:
+            messages.error(request, f"Only ${sf.current_balance} available in '{sf.name}'.")
+            return redirect(next_url)
+        sf.current_balance = (sf.current_balance - amount).quantize(Decimal("0.01"))
+        sf.save(update_fields=["current_balance"])
+        label = merchant or f"Transfer from {sf.name}"
+        Transaction.objects.create(
+            household=hh,
+            owner=request.user,
+            scope=scope,
+            kind=Transaction.KIND_INCOME,
+            sinking_fund=sf,
+            date=tx_date,
+            amount=amount,
+            merchant=label[:200],
+            source=Transaction.SOURCE_SAVINGS_TRANSFER,
+            notes=notes,
+            created_by=request.user,
+        )
+        messages.success(request, f"Moved ${amount} from '{sf.name}' into Spending Cash.")
+        return redirect(next_url)
+
+    label = merchant or "Outside Deposit"
+    Transaction.objects.create(
+        household=hh,
+        owner=request.user,
+        scope=scope,
+        kind=Transaction.KIND_INCOME,
+        date=tx_date,
+        amount=amount,
+        merchant=label[:200],
+        source=Transaction.SOURCE_DEPOSIT,
+        notes=notes,
+        created_by=request.user,
+    )
+    messages.success(request, f"Added ${amount} deposit ({label}) to Spending Cash.")
+    return redirect(next_url)
 
 
 @login_required
@@ -947,8 +1034,25 @@ def savings_adjust_view(request: HttpRequest, account_id: int) -> HttpResponse:
         amt = Decimal(raw) if raw else acc.monthly_contribution
     except (InvalidOperation, ValueError):
         amt = acc.monthly_contribution
+    move_with_cash = request.POST.get("move_with_cash") in ("1", "on", "true", "True")
+    if move_with_cash and amt < 0 and abs(amt) > acc.balance:
+        messages.error(request, f"Only ${acc.balance} available in '{acc.name}'.")
+        return redirect(reverse("budget") + "?tab=savings")
     acc.balance = max(Decimal("0.00"), acc.balance + amt)
     acc.save(update_fields=["balance", "updated_at"])
+    if move_with_cash and amt != 0:
+        Transaction.objects.create(
+            household=hh,
+            owner=request.user,
+            scope=acc.scope,
+            kind=Transaction.KIND_EXPENSE if amt > 0 else Transaction.KIND_INCOME,
+            savings_account=acc,
+            date=timezone.localdate(),
+            amount=abs(amt).quantize(Decimal("0.01")),
+            merchant=(f"Transfer to {acc.name}" if amt > 0 else f"Transfer from {acc.name}")[:200],
+            source=Transaction.SOURCE_SAVINGS_TRANSFER,
+            created_by=request.user,
+        )
     verb = "Added" if amt >= 0 else "Withdrew"
     messages.success(request, f"{verb} ${abs(amt)} {'to' if amt >= 0 else 'from'} '{acc.name}'.")
     return redirect(reverse("budget") + "?tab=savings")

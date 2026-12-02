@@ -31,6 +31,7 @@
         </div>
         <button @click="showIncome = true" type="button" class="px-2.5 py-1.5 rounded-xl text-xs font-semibold h-card">Set Income</button>
         <button @click="showBill = true" type="button" class="px-2.5 py-1.5 rounded-xl text-xs font-semibold h-card">+ Bill</button>
+        <button @click="showDeposit = true" type="button" class="px-2.5 py-1.5 rounded-xl text-xs font-semibold" style="background:var(--h-emerald);color:#111827;">+ Deposit</button>
         <button @click="showExpense = true" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold" style="background:var(--h-amber);color:#111827;">+ Expense</button>
       </div>
     </div>
@@ -50,6 +51,9 @@
         <div>
           <div class="text-xs h-muted">Remaining Spending Cash ({{ budget.period_label }})</div>
           <div class="text-2xl font-bold tabular-nums mt-0.5" style="color:var(--h-emerald);">${{ budget.remaining_spending_cash }}</div>
+          {% if budget.transfers_to_savings_total > 0 %}
+          <div class="text-[11px] h-muted tabular-nums mt-0.5">Moved to Savings: ${{ budget.transfers_to_savings_total }}</div>
+          {% endif %}
         </div>
         <span class="text-xs px-2.5 py-1 rounded-full font-medium tabular-nums"
           style="background:{% if budget.on_track %}var(--h-emerald-soft){% else %}var(--h-coral-soft){% endif %};color:{% if budget.on_track %}var(--h-emerald){% else %}var(--h-coral){% endif %};">
@@ -63,6 +67,9 @@
             <button @click="showIncome = true" type="button" class="underline" style="color:var(--h-amber);">Edit Mine</button>
           </div>
           <div class="font-semibold tabular-nums mt-0.5">${{ budget.income }}</div>
+          {% if budget.deposits_total > 0 %}
+          <div class="text-[11px] tabular-nums font-medium" style="color:var(--h-emerald);">+${{ budget.deposits_total }} deposits</div>
+          {% endif %}
           {% if scope != 'personal' %}
           <div class="text-[11px] h-muted tabular-nums">Mine: ${{ budget.personal_monthly_income }}/mo</div>
           {% endif %}
@@ -349,7 +356,7 @@
       </div>
       <div class="grid sm:grid-cols-2 gap-3">
         {% for acc in budget.savings_accounts %}
-        <div class="h-card rounded-2xl p-4 space-y-2.5" x-data="{ showCustom: false }">
+        <div class="h-card rounded-2xl p-4 space-y-2.5" x-data="{ showCustom: false, showToCash: false }">
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
               <div class="text-sm font-semibold truncate">{{ acc.name }}</div>
@@ -370,17 +377,33 @@
               <button type="submit" class="text-xs px-2.5 py-1 rounded-lg font-semibold" style="background:var(--h-emerald-soft);color:var(--h-emerald);">+ ${{ acc.monthly_contribution }}</button>
             </form>
             {% endif %}
-            <button type="button" @click="showCustom = !showCustom" class="text-xs px-2 py-1 rounded-lg h-card-alt">Adjust +/-</button>
+            <button type="button" @click="showCustom = !showCustom; showToCash = false" class="text-xs px-2 py-1 rounded-lg h-card-alt">Adjust +/-</button>
+            <button type="button" @click="showToCash = !showToCash; showCustom = false" class="text-xs px-2 py-1 rounded-lg" style="background:var(--h-sky-soft);color:var(--h-sky);">→ Cash</button>
             <button type="button" @click="editSavings = { id: {{ acc.id }}, name: '{{ acc.name|escapejs }}', type: '{{ acc.account_type }}', balance: '{{ acc.balance }}', apy: '{{ acc.apy|default:'' }}', monthly: '{{ acc.monthly_contribution }}', institution: '{{ acc.institution|escapejs }}', scope: '{{ acc.scope }}', notes: '{{ acc.notes|escapejs }}' }" class="text-xs px-2 py-1 rounded-lg h-card-alt" style="color:var(--h-amber);">Edit</button>
             <form method="post" action="{% url 'savings_delete' acc.id %}" onsubmit="return confirm('Delete savings account {{ acc.name|escapejs }}?')">
               {% csrf_token %}
               <button type="submit" class="text-xs px-2 py-1 rounded-lg h-card-alt h-muted hover:text-rose-400">✕</button>
             </form>
           </div>
-          <form x-show="showCustom" x-cloak method="post" action="{% url 'savings_adjust' acc.id %}" class="flex gap-2 text-xs pt-1">
+          <form x-show="showCustom" x-cloak method="post" action="{% url 'savings_adjust' acc.id %}" class="space-y-1.5 text-xs pt-1">
             {% csrf_token %}
-            <input name="amount" type="number" step="0.01" required placeholder="Deposit or -withdraw" class="flex-1 px-2.5 py-1.5 rounded-lg h-card-alt tabular-nums outline-none" />
-            <button type="submit" class="px-3 py-1.5 rounded-lg font-semibold" style="background:var(--h-emerald);color:#111827;">Apply</button>
+            <div class="flex gap-2">
+              <input name="amount" type="number" step="0.01" required placeholder="Deposit or -withdraw" class="flex-1 px-2.5 py-1.5 rounded-lg h-card-alt tabular-nums outline-none" />
+              <button type="submit" class="px-3 py-1.5 rounded-lg font-semibold" style="background:var(--h-emerald);color:#111827;">Apply</button>
+            </div>
+            <label class="flex items-center gap-1.5 h-muted cursor-pointer">
+              <input type="checkbox" name="move_with_cash" value="1" class="accent-sky-400" />
+              <span>Sync transfer with Spending Cash</span>
+            </label>
+          </form>
+          <form x-show="showToCash" x-cloak method="post" action="{% url 'deposit_create' %}" class="flex gap-2 text-xs pt-1">
+            {% csrf_token %}
+            <input type="hidden" name="transfer_source" value="savings_account" />
+            <input type="hidden" name="savings_account_id" value="{{ acc.id }}" />
+            <input type="hidden" name="scope" value="{{ acc.scope }}" />
+            <input type="hidden" name="next" value="/budget/?tab=savings" />
+            <input name="amount" type="number" step="0.01" min="0.01" required placeholder="Move $ to Spending Cash" class="flex-1 px-2.5 py-1.5 rounded-lg h-card-alt tabular-nums outline-none" />
+            <button type="submit" class="px-3 py-1.5 rounded-lg font-semibold" style="background:var(--h-sky);color:#111827;">Move →</button>
           </form>
         </div>
         {% empty %}
@@ -400,7 +423,7 @@
       </div>
       <div class="grid sm:grid-cols-2 gap-3">
         {% for sf in budget.sinking_funds %}
-        <div class="h-card rounded-2xl p-4 space-y-2.5" x-data="{ showCustom: false }">
+        <div class="h-card rounded-2xl p-4 space-y-2.5" x-data="{ showCustom: false, showToCash: false }">
           <div class="flex items-start justify-between gap-2">
             <div>
               <div class="text-sm font-semibold">{{ sf.name }}</div>
@@ -412,7 +435,8 @@
                 <input type="hidden" name="amount" value="{{ sf.monthly_contribution }}" />
                 <button type="submit" class="text-xs px-2.5 py-1 rounded-lg font-semibold" style="background:var(--h-amber-soft);color:var(--h-amber);">+ ${{ sf.monthly_contribution }}</button>
               </form>
-              <button type="button" @click="showCustom = !showCustom" class="text-xs px-2 py-1 rounded-lg h-card-alt">Custom</button>
+              <button type="button" @click="showCustom = !showCustom; showToCash = false" class="text-xs px-2 py-1 rounded-lg h-card-alt">Custom</button>
+              <button type="button" @click="showToCash = !showToCash; showCustom = false" class="text-xs px-2 py-1 rounded-lg" style="background:var(--h-sky-soft);color:var(--h-sky);">→ Cash</button>
               <button type="button" @click="editFund = { id: {{ sf.id }}, name: '{{ sf.name|escapejs }}', target: '{{ sf.target_amount }}', monthly: '{{ sf.monthly_contribution }}', current: '{{ sf.current_balance }}', targetDate: '{{ sf.target_date|date:'Y-m-d'|default:'' }}' }" class="text-xs px-2 py-1 rounded-lg h-card-alt h-muted">Edit</button>
               <form method="post" action="{% url 'sinking_fund_delete' sf.id %}" onsubmit="return confirm('Delete sinking fund?')">
                 {% csrf_token %}
@@ -424,6 +448,15 @@
             {% csrf_token %}
             <input name="amount" type="number" step="0.01" required placeholder="Amount (e.g., 100 or -25)" class="flex-1 px-2.5 py-1.5 rounded-lg h-card-alt tabular-nums outline-none" />
             <button type="submit" class="px-3 py-1.5 rounded-lg font-semibold" style="background:var(--h-amber);color:#111827;">Apply</button>
+          </form>
+          <form x-show="showToCash" x-cloak method="post" action="{% url 'deposit_create' %}" class="flex gap-2 text-xs pt-1">
+            {% csrf_token %}
+            <input type="hidden" name="transfer_source" value="sinking_fund" />
+            <input type="hidden" name="sinking_fund_id" value="{{ sf.id }}" />
+            <input type="hidden" name="scope" value="{{ sf.scope }}" />
+            <input type="hidden" name="next" value="/budget/?tab=savings" />
+            <input name="amount" type="number" step="0.01" min="0.01" required placeholder="Move $ to Spending Cash" class="flex-1 px-2.5 py-1.5 rounded-lg h-card-alt tabular-nums outline-none" />
+            <button type="submit" class="px-3 py-1.5 rounded-lg font-semibold" style="background:var(--h-sky);color:#111827;">Move →</button>
           </form>
           <div class="h-2 rounded-full overflow-hidden" style="background:var(--h-card-alt);">
             <div class="h-full rounded-full" style="width:{{ sf.percent_funded }}%;background:var(--h-amber);"></div>
@@ -509,13 +542,26 @@
       {% for tx in budget.recent_transactions %}
       <div class="p-3.5 flex items-center justify-between gap-3">
         <div class="min-w-0">
-          <div class="text-sm font-medium truncate">{{ tx.merchant }}</div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-sm font-medium truncate">{{ tx.merchant }}</span>
+            {% if tx.kind == 'income' and tx.source == 'savings_transfer' %}
+            <span class="px-1.5 py-0.5 rounded text-[11px] font-medium" style="background:var(--h-emerald-soft);color:var(--h-emerald);">🔁 From Savings</span>
+            {% elif tx.kind == 'income' %}
+            <span class="px-1.5 py-0.5 rounded text-[11px] font-medium" style="background:var(--h-emerald-soft);color:var(--h-emerald);">💰 Deposit</span>
+            {% elif tx.source == 'savings_transfer' %}
+            <span class="px-1.5 py-0.5 rounded text-[11px] font-medium" style="background:var(--h-sky-soft);color:var(--h-sky);">🔁 To Savings</span>
+            {% endif %}
+          </div>
           <div class="text-xs h-muted">{{ tx.date|date:"M d, Y" }}{% if tx.category %} · {{ tx.category.name }}{% endif %} · {{ tx.get_source_display }} · {{ tx.scope|title }}</div>
         </div>
         <div class="flex items-center gap-2 flex-shrink-0">
+          {% if tx.kind == 'income' %}
+          <div class="text-sm font-semibold tabular-nums" style="color:var(--h-emerald);">+${{ tx.amount }}</div>
+          {% else %}
           <div class="text-sm font-semibold tabular-nums">-${{ tx.amount }}</div>
+          {% endif %}
           <button type="button"
-            @click="editTx = { id: {{ tx.id }}, merchant: '{{ tx.merchant|escapejs }}', amount: '{{ tx.amount }}', date: '{{ tx.date|date:'Y-m-d' }}', catId: '{{ tx.category_id|default:'' }}', scope: '{{ tx.scope }}', notes: '{{ tx.notes|escapejs }}' }"
+            @click="editTx = { id: {{ tx.id }}, merchant: '{{ tx.merchant|escapejs }}', amount: '{{ tx.amount }}', date: '{{ tx.date|date:'Y-m-d' }}', catId: '{{ tx.category_id|default:'' }}', scope: '{{ tx.scope }}', kind: '{{ tx.kind }}', notes: '{{ tx.notes|escapejs }}' }"
             class="text-xs px-2 py-1 rounded h-card-alt" style="color:var(--h-amber);">Edit</button>
           <form method="post" action="{% url 'transaction_delete' tx.id %}" onsubmit="return confirm('Delete this transaction?')">
             {% csrf_token %}
@@ -614,8 +660,13 @@
           <input name="amount" type="number" step="0.01" required :value="editTx.amount" class="w-full px-3 py-2 rounded-xl h-card-alt tabular-nums outline-none" />
           <input name="date" type="date" :value="editTx.date" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none" />
         </div>
-        <div class="grid grid-cols-2 gap-2">
+        <div class="grid grid-cols-3 gap-2">
+          <select name="kind" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none">
+            <option value="expense" :selected="editTx.kind === 'expense'">Expense (-)</option>
+            <option value="income" :selected="editTx.kind === 'income'">Deposit (+)</option>
+          </select>
           <select name="category_id" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none">
+            <option value="">No category</option>
             {% for c in budget.categories %}
             {% if c.id %}<option value="{{ c.id }}" :selected="String(editTx.catId) === '{{ c.id }}'">{{ c.name }}</option>{% endif %}
             {% endfor %}
@@ -919,6 +970,57 @@
     </div>
   </div>
 
+  <!-- Add Deposit / Transfer from Savings Modal -->
+  <div x-show="showDeposit" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 bg-black/60" x-cloak>
+    <div @click.away="showDeposit = false" class="w-full max-w-md h-card rounded-2xl p-4 space-y-3 shadow-2xl">
+      <div class="flex items-center justify-between"><h2 class="text-sm font-semibold">Add Deposit / Move to Spending Cash</h2><button @click="showDeposit=false" type="button" class="h-muted">✕</button></div>
+      <div class="grid grid-cols-3 gap-1 p-1 rounded-xl h-card-alt text-xs font-medium">
+        <button type="button" @click="depositSource = 'outside'" class="py-1.5 rounded-lg text-center" :style="depositSource === 'outside' ? 'background:var(--h-emerald-soft);color:var(--h-emerald);' : 'color:var(--h-muted);'">Outside Deposit</button>
+        <button type="button" @click="depositSource = 'savings_account'" class="py-1.5 rounded-lg text-center" :style="depositSource === 'savings_account' ? 'background:var(--h-sky-soft);color:var(--h-sky);' : 'color:var(--h-muted);'">From Savings</button>
+        <button type="button" @click="depositSource = 'sinking_fund'" class="py-1.5 rounded-lg text-center" :style="depositSource === 'sinking_fund' ? 'background:var(--h-amber-soft);color:var(--h-amber);' : 'color:var(--h-muted);'">From Sinking</button>
+      </div>
+      <form method="post" action="{% url 'deposit_create' %}" class="space-y-2.5 text-xs">
+        {% csrf_token %}
+        <input type="hidden" name="transfer_source" :value="depositSource" />
+        <input type="hidden" name="next" value="/budget/?tab={{ sub_tab }}&period={{ budget.period }}&scope={{ scope }}" />
+
+        <div x-show="depositSource === 'savings_account'" x-cloak>
+          <label class="h-muted block mb-1">Source Savings Account</label>
+          <select name="savings_account_id" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none">
+            {% for acc in budget.savings_accounts %}
+            <option value="{{ acc.id }}">{{ acc.name }} (${{ acc.balance }})</option>
+            {% empty %}
+            <option value="">No savings accounts yet</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div x-show="depositSource === 'sinking_fund'" x-cloak>
+          <label class="h-muted block mb-1">Source Sinking Fund</label>
+          <select name="sinking_fund_id" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none">
+            {% for sf in budget.sinking_funds %}
+            <option value="{{ sf.id }}">{{ sf.name }} (${{ sf.current_balance }})</option>
+            {% empty %}
+            <option value="">No sinking funds yet</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <input name="merchant" type="text" :required="depositSource === 'outside'" :placeholder="depositSource === 'outside' ? 'Source (e.g., Side Gig, Refund, Gift, Bonus)' : 'Optional note/label (auto-named if blank)'" class="w-full px-3 py-2 rounded-xl h-card-alt text-sm outline-none" />
+        <div class="grid grid-cols-2 gap-2">
+          <input name="amount" type="number" step="0.01" min="0.01" required placeholder="Amount ($)" class="w-full px-3 py-2 rounded-xl h-card-alt tabular-nums outline-none" />
+          <input name="date" type="date" value="{{ today_iso }}" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none" />
+        </div>
+        <select name="scope" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none">
+          <option value="household">Household</option>
+          <option value="personal">Personal (Only Me)</option>
+        </select>
+        <input name="notes" type="text" placeholder="Optional notes" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none" />
+        <button type="submit" class="w-full py-2.5 rounded-xl font-semibold" style="background:var(--h-emerald);color:#111827;" x-text="depositSource === 'outside' ? 'Add Deposit to Spending Cash' : 'Move Funds to Spending Cash'"></button>
+      </form>
+    </div>
+  </div>
+
 </div>
 {% endblock %}
 
@@ -931,8 +1033,9 @@ function budgetApp() {
   } catch (e) {}
 
   return {
-    showExpense: false, showCat: false, showFund: false, showIncome: false, showBill: false,
+    showExpense: false, showDeposit: false, showCat: false, showFund: false, showIncome: false, showBill: false,
     showSavings: false, showDebt: false,
+    depositSource: 'outside',
     editCat: null, editBill: null, editTx: null, editFund: null, editSavings: null, editDebt: null,
     chartMode: 'overview',
     selectedSlice: null,

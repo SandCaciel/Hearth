@@ -930,5 +930,113 @@ class HearthTestSuite(TestCase):
         c.get(reverse("budget") + "?tab=bills")
         self.assertFalse(RecurringBill.objects.filter(debt_account=debt).exists())
 
+    def test_outside_deposits_and_savings_transfers_to_spending_cash(self):
+        self.sanderson.monthly_income = Decimal("3000.00")
+        self.sanderson.save(update_fields=["monthly_income"])
+        acc = SavingsAccount.objects.create(
+            household=self.sanderson,
+            owner=self.user_a,
+            scope=SCOPE_HOUSEHOLD,
+            name="Emergency HYS",
+            account_type=SavingsAccount.TYPE_HYS,
+            balance=Decimal("1000.00"),
+        )
+        sf = SinkingFund.objects.create(
+            household=self.sanderson,
+            owner=self.user_a,
+            scope=SCOPE_HOUSEHOLD,
+            name="Car Repair",
+            target_amount=Decimal("600.00"),
+            current_balance=Decimal("400.00"),
+        )
+
+        c = Client()
+        c.force_login(self.user_a)
+
+        # 1. Outside deposit boosts remaining_spending_cash without counting as expense or Uncategorized
+        r_out = c.post(
+            reverse("deposit_create"),
+            {"transfer_source": "outside", "merchant": "Freelance Gig", "amount": "500.00", "scope": SCOPE_HOUSEHOLD},
+        )
+        self.assertEqual(r_out.status_code, 302)
+        ov = compute_budget_overview(self.sanderson, period="M", scope="all", user=self.user_a)
+        self.assertEqual(ov["deposits_total"], Decimal("500.00"))
+        self.assertEqual(ov["total_inflow"], Decimal("3500.00"))
+        self.assertEqual(ov["one_time_total"], Decimal("0.00"))
+        self.assertEqual(ov["remaining_spending_cash"], Decimal("3500.00"))
+        self.assertFalse(any(cat["name"] == "Uncategorized" for cat in ov["categories"]))
+
+        # 2. Overdraft from SavingsAccount is rejected cleanly
+        c.post(
+            reverse("deposit_create"),
+            {"transfer_source": "savings_account", "savings_account_id": acc.id, "amount": "1500.00"},
+        )
+        acc.refresh_from_db()
+        self.assertEqual(acc.balance, Decimal("1000.00"))
+
+        # 3. Valid transfer from SavingsAccount & SinkingFund reduces balances and adds to Spending Cash
+        c.post(
+            reverse("deposit_create"),
+            {"transfer_source": "savings_account", "savings_account_id": acc.id, "amount": "250.00"},
+        )
+        c.post(
+            reverse("deposit_create"),
+            {"transfer_source": "sinking_fund", "sinking_fund_id": sf.id, "amount": "100.00"},
+        )
+        acc.refresh_from_db()
+        sf.refresh_from_db()
+        self.assertEqual(acc.balance, Decimal("750.00"))
+        self.assertEqual(sf.current_balance, Decimal("300.00"))
+
+        ov2 = compute_budget_overview(self.sanderson, period="M", scope="all", user=self.user_a)
+        self.assertEqual(ov2["deposits_total"], Decimal("850.00"))
+        self.assertEqual(ov2["remaining_spending_cash"], Decimal("3850.00"))
+
+        # 4. Move money FROM Spending Cash INTO SavingsAccount via move_with_cash=1
+        c.post(reverse("savings_adjust", args=[acc.id]), {"amount": "200.00", "move_with_cash": "1"})
+        acc.refresh_from_db()
+        self.assertEqual(acc.balance, Decimal("950.00"))
+        ov3 = compute_budget_overview(self.sanderson, period="M", scope="all", user=self.user_a)
+        self.assertEqual(ov3["transfers_to_savings_total"], Decimal("200.00"))
+        self.assertEqual(ov3["remaining_spending_cash"], Decimal("3650.00"))
+        self.assertFalse(any(cat["name"] == "Uncategorized" for cat in ov3["categories"]))
+        self.assertTrue(any(s["key"] == "to_savings" for s in ov3["pie_charts"]["overview"]))
+
+        r_ledger = c.get(reverse("budget") + "?tab=ledger")
+        self.assertEqual(r_ledger.status_code, 200)
+        self.assertContains(r_ledger, "+$500.00")
+        self.assertContains(r_ledger, "From Savings")
+        self.assertContains(r_ledger, "To Savings")
+
+    def test_api_deposits_endpoint(self):
+        _, raw_key = generate_api_key_token(self.user_a, self.sanderson, "Test API Key", scope="write")
+        acc = SavingsAccount.objects.create(
+            household=self.sanderson,
+            owner=self.user_a,
+            scope=SCOPE_HOUSEHOLD,
+            name="API Vault",
+            balance=Decimal("600.00"),
+        )
+        c = Client()
+        headers = {"HTTP_AUTHORIZATION": f"Bearer {raw_key}"}
+
+        r1 = c.post(
+            "/api/v1/deposits",
+            data=json.dumps({"amount": "150.00", "merchant": "Cashback", "transfer_source": "outside"}),
+            content_type="application/json",
+            **headers,
+        )
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(r1.json()["kind"], Transaction.KIND_INCOME)
+
+        r2 = c.post(
+            "/api/v1/deposits",
+            data=json.dumps({"amount": "200.00", "transfer_source": "savings_account", "savings_account_id": acc.id}),
+            content_type="application/json",
+            **headers,
+        )
+        self.assertEqual(r2.status_code, 200)
+        self.assertEqual(r2.json()["savings_balance"], 400.0)
+
 
 

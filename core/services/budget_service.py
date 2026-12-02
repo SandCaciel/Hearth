@@ -112,11 +112,26 @@ def compute_budget_overview(household, period: str = "M", scope: str = "all", us
     fixed_total = fixed_total.quantize(Decimal("0.01"))
     flexible_total = flexible_total.quantize(Decimal("0.01"))
 
-    period_txs = list(tx_qs.select_related("category", "work_item"))
+    period_txs = list(tx_qs.select_related("category", "work_item", "savings_account", "sinking_fund"))
     tx_sums: dict[int | None, Decimal] = {}
     txs_by_cat: dict[int | None, list[dict[str, Any]]] = {}
     one_time_total = Decimal("0.00")
+    deposits_total = Decimal("0.00")
+    transfers_to_savings_total = Decimal("0.00")
+    deposit_items: list[dict[str, Any]] = []
+    transfer_out_items: list[dict[str, Any]] = []
+    standard_expense_txs = []
     for tx in period_txs:
+        item_row = {"label": f"{tx.merchant} ({tx.date.strftime('%b %d')})", "amount": float(tx.amount)}
+        if tx.kind == Transaction.KIND_INCOME:
+            deposits_total += tx.amount
+            deposit_items.append(item_row)
+            continue
+        if tx.source == Transaction.SOURCE_SAVINGS_TRANSFER:
+            transfers_to_savings_total += tx.amount
+            transfer_out_items.append(item_row)
+            continue
+        standard_expense_txs.append(tx)
         one_time_total += tx.amount
         tx_sums[tx.category_id] = tx_sums.get(tx.category_id, Decimal("0.00")) + tx.amount
         txs_by_cat.setdefault(tx.category_id, []).append(
@@ -129,6 +144,8 @@ def compute_budget_overview(household, period: str = "M", scope: str = "all", us
             }
         )
     one_time_total = one_time_total.quantize(Decimal("0.01"))
+    deposits_total = deposits_total.quantize(Decimal("0.01"))
+    transfers_to_savings_total = transfers_to_savings_total.quantize(Decimal("0.01"))
 
     categories = list(BudgetCategory.objects.filter(household=household).order_by("sort_order", "name"))
     cat_rows = []
@@ -218,7 +235,10 @@ def compute_budget_overview(household, period: str = "M", scope: str = "all", us
 
     total_spent = (fixed_total + flexible_total + one_time_total).quantize(Decimal("0.01"))
     income_scaled = (active_monthly_income * scale).quantize(Decimal("0.01"))
-    remaining_spending_cash = max(Decimal("0.00"), (income_scaled - total_spent).quantize(Decimal("0.01")))
+    total_inflow = (income_scaled + deposits_total).quantize(Decimal("0.01"))
+    remaining_spending_cash = max(
+        Decimal("0.00"), (total_inflow - total_spent - transfers_to_savings_total).quantize(Decimal("0.01"))
+    )
     safe_to_spend = max(Decimal("0.00"), (total_cap - total_spent).quantize(Decimal("0.01")))
     pct_spent = int((total_spent / total_cap) * 100) if total_cap > 0 else 0
 
@@ -257,10 +277,15 @@ def compute_budget_overview(household, period: str = "M", scope: str = "all", us
 
     recent_transactions = list(
         apply_scope_filter(Transaction.objects.filter(household=household), scope, user)
-        .select_related("category", "work_item")[:200]
+        .select_related("category", "work_item", "savings_account", "sinking_fund")[:200]
     )
 
     # Interactive Pie Chart datasets
+    remaining_items = [{"label": "Monthly base income", "amount": float(income_scaled)}]
+    if deposit_items:
+        remaining_items.extend(deposit_items[:10])
+    remaining_items.append({"label": "Available after bills, ledger & transfers", "amount": float(remaining_spending_cash)})
+
     overview_slices = [
         {
             "key": "fixed",
@@ -281,14 +306,21 @@ def compute_budget_overview(household, period: str = "M", scope: str = "all", us
             "label": "One-Time / Ledger",
             "value": float(one_time_total),
             "color": "#38BDF8",
-            "items": [{"label": f"{tx.merchant} ({tx.date.strftime('%b %d')})", "amount": float(tx.amount)} for tx in period_txs[:15]],
+            "items": [{"label": f"{tx.merchant} ({tx.date.strftime('%b %d')})", "amount": float(tx.amount)} for tx in standard_expense_txs[:15]],
+        },
+        {
+            "key": "to_savings",
+            "label": "Moved to Savings",
+            "value": float(transfers_to_savings_total),
+            "color": "#14B8A6",
+            "items": transfer_out_items[:15],
         },
         {
             "key": "remaining",
             "label": "Remaining Spending Cash",
             "value": float(remaining_spending_cash),
             "color": "#10B981",
-            "items": [{"label": "Available after fixed, flexible & ledger expenses", "amount": float(remaining_spending_cash)}],
+            "items": remaining_items,
         },
     ]
 
@@ -379,6 +411,9 @@ def compute_budget_overview(household, period: str = "M", scope: str = "all", us
         "period_label": period_label,
         "period_elapsed_pct": period_elapsed_pct,
         "income": income_scaled,
+        "deposits_total": deposits_total,
+        "transfers_to_savings_total": transfers_to_savings_total,
+        "total_inflow": total_inflow,
         "personal_monthly_income": personal_monthly_income.quantize(Decimal("0.01")),
         "household_monthly_income": household_monthly_income.quantize(Decimal("0.01")),
         "member_incomes": member_incomes,

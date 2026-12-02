@@ -37,6 +37,7 @@ urlpatterns = [
     path("budget/transaction/create/", views.transaction_create_view, name="transaction_create"),
     path("budget/transaction/<int:tx_id>/edit/", views.transaction_edit_view, name="transaction_edit"),
     path("budget/transaction/<int:tx_id>/delete/", views.transaction_delete_view, name="transaction_delete"),
+    path("budget/deposit/create/", views.deposit_create_view, name="deposit_create"),
     path("budget/receipt-scan/", views.receipt_scan_view, name="receipt_scan"),
     path("budget/category/create/", views.category_create_view, name="category_create"),
     path("budget/category/<int:cat_id>/edit/", views.category_edit_view, name="category_edit"),

@@ -254,25 +254,40 @@ class SinkingFund(models.Model):
 
 
 class Transaction(models.Model):
+    KIND_EXPENSE = "expense"
+    KIND_INCOME = "income"
+    KIND_CHOICES = [
+        (KIND_EXPENSE, "Expense"),
+        (KIND_INCOME, "Deposit / Income"),
+    ]
+
     SOURCE_MANUAL = "manual"
     SOURCE_TASK = "task"
     SOURCE_MEALIE = "mealie_trip"
     SOURCE_SINKING = "sinking_fund"
+    SOURCE_DEPOSIT = "deposit"
+    SOURCE_SAVINGS_TRANSFER = "savings_transfer"
     SOURCE_CHOICES = [
         (SOURCE_MANUAL, "Manual"),
         (SOURCE_TASK, "Task"),
         (SOURCE_MEALIE, "Mealie Trip"),
         (SOURCE_SINKING, "Sinking Fund"),
+        (SOURCE_DEPOSIT, "Deposit"),
+        (SOURCE_SAVINGS_TRANSFER, "Savings Transfer"),
     ]
 
     household = models.ForeignKey(Household, on_delete=models.CASCADE, related_name="transactions")
     owner = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="owned_transactions")
     scope = models.CharField(max_length=16, choices=SCOPE_CHOICES, default=SCOPE_HOUSEHOLD)
+    kind = models.CharField(max_length=16, choices=KIND_CHOICES, default=KIND_EXPENSE)
     category = models.ForeignKey(
         BudgetCategory, on_delete=models.SET_NULL, null=True, blank=True, related_name="transactions"
     )
     sinking_fund = models.ForeignKey(
         SinkingFund, on_delete=models.SET_NULL, null=True, blank=True, related_name="transactions"
+    )
+    savings_account = models.ForeignKey(
+        "SavingsAccount", on_delete=models.SET_NULL, null=True, blank=True, related_name="transactions"
     )
     work_item = models.ForeignKey(
         WorkItem, on_delete=models.SET_NULL, null=True, blank=True, related_name="transactions"

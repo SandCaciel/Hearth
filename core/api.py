@@ -170,8 +170,10 @@ class CategoryPatch(Schema):
 class TransactionIn(Schema):
     merchant: str
     amount: Decimal
+    kind: str = Transaction.KIND_EXPENSE
     category_id: Optional[int] = None
     sinking_fund_id: Optional[int] = None
+    savings_account_id: Optional[int] = None
     date: Optional[date] = None
     source: str = Transaction.SOURCE_MANUAL
     scope: str = SCOPE_HOUSEHOLD
@@ -181,10 +183,22 @@ class TransactionIn(Schema):
 class TransactionPatch(Schema):
     merchant: Optional[str] = None
     amount: Optional[Decimal] = None
+    kind: Optional[str] = None
     category_id: Optional[int] = None
     date: Optional[date] = None
     scope: Optional[str] = None
     notes: Optional[str] = None
+
+
+class DepositIn(Schema):
+    amount: Decimal
+    merchant: str = ""
+    transfer_source: str = "outside"  # outside | savings_account | sinking_fund
+    savings_account_id: Optional[int] = None
+    sinking_fund_id: Optional[int] = None
+    date: Optional[date] = None
+    scope: str = SCOPE_HOUSEHOLD
+    notes: str = ""
 
 
 class BillIn(Schema):
@@ -486,9 +500,13 @@ def budget_overview(request, period: str = "M"):
         "period_label": ov["period_label"],
         "period_elapsed_pct": ov["period_elapsed_pct"],
         "income": float(ov["income"]),
+        "deposits_total": float(ov["deposits_total"]),
+        "transfers_to_savings_total": float(ov["transfers_to_savings_total"]),
+        "total_inflow": float(ov["total_inflow"]),
         "total_cap": float(ov["total_cap"]),
         "total_spent": float(ov["total_spent"]),
         "safe_to_spend": float(ov["safe_to_spend"]),
+        "remaining_spending_cash": float(ov["remaining_spending_cash"]),
         "total_savings": float(ov["total_savings"]),
         "total_debt": float(ov["total_debt"]),
         "net_savings_position": float(ov["net_savings_position"]),
@@ -582,10 +600,12 @@ def list_transactions(request, limit: int = 50):
             "id": tx.id,
             "merchant": tx.merchant,
             "amount": float(tx.amount),
+            "kind": tx.kind,
             "date": tx.date.isoformat(),
             "source": tx.source,
             "category_id": tx.category_id,
             "category_name": tx.category.name if tx.category else None,
+            "savings_account_id": tx.savings_account_id,
             "notes": tx.notes,
         }
         for tx in qs
@@ -597,12 +617,16 @@ def create_transaction(request, payload: TransactionIn):
     user, hh = _resolve_context(request, require_write=True)
     cat = BudgetCategory.objects.filter(household=hh, id=payload.category_id).first() if payload.category_id else None
     sf = SinkingFund.objects.filter(household=hh, id=payload.sinking_fund_id).first() if payload.sinking_fund_id else None
+    sa = SavingsAccount.objects.filter(household=hh, id=payload.savings_account_id).first() if payload.savings_account_id else None
+    tx_kind = payload.kind if payload.kind in (Transaction.KIND_EXPENSE, Transaction.KIND_INCOME) else Transaction.KIND_EXPENSE
     tx = Transaction.objects.create(
         household=hh,
         owner=user,
         scope=payload.scope,
+        kind=tx_kind,
         category=cat,
         sinking_fund=sf,
+        savings_account=sa,
         date=payload.date or timezone.localdate(),
         amount=payload.amount,
         merchant=payload.merchant.strip(),
@@ -610,7 +634,76 @@ def create_transaction(request, payload: TransactionIn):
         notes=payload.notes,
         created_by=user,
     )
-    return {"id": tx.id, "merchant": tx.merchant, "amount": float(tx.amount), "date": tx.date.isoformat()}
+    return {"id": tx.id, "merchant": tx.merchant, "kind": tx.kind, "amount": float(tx.amount), "date": tx.date.isoformat()}
+
+
+@api.post("/deposits", auth=SessionOrBearerAuth())
+def create_deposit(request, payload: DepositIn):
+    user, hh = _resolve_context(request, require_write=True)
+    if payload.amount <= 0:
+        raise HttpError(400, "Deposit amount must be positive")
+    amt = payload.amount.quantize(Decimal("0.01"))
+    tx_date = payload.date or timezone.localdate()
+
+    if payload.transfer_source == "savings_account":
+        acc = SavingsAccount.objects.filter(household=hh, id=payload.savings_account_id).first()
+        if not acc:
+            raise HttpError(404, "Savings account not found")
+        if amt > acc.balance:
+            raise HttpError(400, f"Only ${acc.balance} available in '{acc.name}'")
+        acc.balance = (acc.balance - amt).quantize(Decimal("0.01"))
+        acc.save(update_fields=["balance", "updated_at"])
+        tx = Transaction.objects.create(
+            household=hh,
+            owner=user,
+            scope=payload.scope,
+            kind=Transaction.KIND_INCOME,
+            savings_account=acc,
+            date=tx_date,
+            amount=amt,
+            merchant=(payload.merchant.strip() or f"Transfer from {acc.name}")[:200],
+            source=Transaction.SOURCE_SAVINGS_TRANSFER,
+            notes=payload.notes,
+            created_by=user,
+        )
+        return {"id": tx.id, "kind": tx.kind, "source": tx.source, "amount": float(tx.amount), "savings_balance": float(acc.balance)}
+
+    if payload.transfer_source == "sinking_fund":
+        sf = SinkingFund.objects.filter(household=hh, id=payload.sinking_fund_id).first()
+        if not sf:
+            raise HttpError(404, "Sinking fund not found")
+        if amt > sf.current_balance:
+            raise HttpError(400, f"Only ${sf.current_balance} available in '{sf.name}'")
+        sf.current_balance = (sf.current_balance - amt).quantize(Decimal("0.01"))
+        sf.save(update_fields=["current_balance"])
+        tx = Transaction.objects.create(
+            household=hh,
+            owner=user,
+            scope=payload.scope,
+            kind=Transaction.KIND_INCOME,
+            sinking_fund=sf,
+            date=tx_date,
+            amount=amt,
+            merchant=(payload.merchant.strip() or f"Transfer from {sf.name}")[:200],
+            source=Transaction.SOURCE_SAVINGS_TRANSFER,
+            notes=payload.notes,
+            created_by=user,
+        )
+        return {"id": tx.id, "kind": tx.kind, "source": tx.source, "amount": float(tx.amount), "sinking_fund_balance": float(sf.current_balance)}
+
+    tx = Transaction.objects.create(
+        household=hh,
+        owner=user,
+        scope=payload.scope,
+        kind=Transaction.KIND_INCOME,
+        date=tx_date,
+        amount=amt,
+        merchant=(payload.merchant.strip() or "Outside Deposit")[:200],
+        source=Transaction.SOURCE_DEPOSIT,
+        notes=payload.notes,
+        created_by=user,
+    )
+    return {"id": tx.id, "kind": tx.kind, "source": tx.source, "amount": float(tx.amount)}
 
 
 @api.patch("/transactions/{tx_id}", auth=SessionOrBearerAuth())
