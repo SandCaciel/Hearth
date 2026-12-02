@@ -5,25 +5,32 @@ from datetime import date, timedelta
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
 from core.models import (
+    SCOPE_HOUSEHOLD,
+    SCOPE_PERSONAL,
     BudgetCategory,
     CalendarEvent,
     GoogleCalendarConnection,
     Household,
     HouseholdMembership,
+    RecurringBill,
     SinkingFund,
     Transaction,
     User,
+    DashboardPreference,
     WorkItem,
     generate_api_key_token,
     seed_household_defaults,
 )
+from core.services.budget_service import compute_budget_overview
 from core.services.google_calendar import pull_google_events, push_work_item_to_google
 from core.services.oidc_service import _OIDC_DISCOVERY_CACHE
+from core.services.receipt_scanner import scan_receipt_image
 from core.services.recurrence import complete_work_item
 from core.services.traffic_cameras import parse_modot_corridor_feed
 
@@ -331,14 +338,209 @@ class HearthTestSuite(TestCase):
         self.assertFalse(parks_shop["connected"])
         self.assertTrue(parks_shop["needs_household_token"])
         self.assertEqual(parks_shop["items"], [])
-        self.assertEqual(parks_shop["create_list_url"], "https://mealie.caciel.net/household/shopping/lists")
+        self.assertEqual(parks_shop["create_list_url"], "https://mealie.caciel.net/shopping-lists")
 
         crab_shop = get_shopping_lists(self.crabshack)
         self.assertTrue(crab_shop["connected"])
-        self.assertEqual(crab_shop["list_url"], "https://mealie.caciel.net/household/shopping/lists/list-1")
+        self.assertEqual(crab_shop["list_url"], "https://mealie.caciel.net/shopping-lists/list-1")
         self.assertEqual(len(crab_shop["items"]), 1)
 
         rec = get_random_recipe(parks)
         self.assertEqual(rec["url"], "https://mealie.caciel.net/g/default/r/tacos")
+
+    def test_recurring_bills_remaining_cash_and_pie_charts(self):
+        self.sanderson.monthly_income = Decimal("5000.00")
+        self.sanderson.save(update_fields=["monthly_income"])
+        cat_bills = BudgetCategory.objects.get(household=self.sanderson, name="Utilities & Bills")
+        cat_groc = BudgetCategory.objects.get(household=self.sanderson, name="Groceries")
+
+        c = Client()
+        c.force_login(self.user_a)
+        r_fixed = c.post(
+            reverse("bill_create"),
+            {"name": "Rent", "amount": "1500.00", "bill_type": "fixed", "category_id": cat_bills.id, "due_day": "1"},
+        )
+        self.assertEqual(r_fixed.status_code, 302)
+        r_flex = c.post(
+            reverse("bill_create"),
+            {"name": "Electric", "amount": "180.50", "bill_type": "flexible", "category_id": cat_bills.id, "due_day": "15"},
+        )
+        self.assertEqual(r_flex.status_code, 302)
+
+        rent = RecurringBill.objects.get(household=self.sanderson, name="Rent")
+        r_edit = c.post(
+            reverse("bill_edit", args=[rent.id]),
+            {"name": "Mortgage", "amount": "1600.00", "bill_type": "fixed", "category_id": cat_bills.id, "due_day": "1"},
+        )
+        self.assertEqual(r_edit.status_code, 302)
+
+        Transaction.objects.create(
+            household=self.sanderson,
+            owner=self.user_a,
+            scope=SCOPE_HOUSEHOLD,
+            category=cat_groc,
+            date=date.today(),
+            amount=Decimal("200.00"),
+            merchant="Aldi",
+        )
+
+        ov = compute_budget_overview(self.sanderson, period="M", scope="all", user=self.user_a)
+        self.assertEqual(ov["fixed_total"], Decimal("1600.00"))
+        self.assertEqual(ov["flexible_total"], Decimal("180.50"))
+        self.assertEqual(ov["bills_total"], Decimal("1780.50"))
+        self.assertEqual(ov["one_time_total"], Decimal("200.00"))
+        self.assertEqual(ov["remaining_spending_cash"], Decimal("3019.50"))
+        self.assertEqual({s["key"] for s in ov["pie_charts"]["overview"]}, {"fixed", "flexible", "onetime", "remaining"})
+        self.assertEqual(len(ov["pie_charts"]["bills"]), 2)
+        self.assertGreaterEqual(len(ov["pie_charts"]["categories"]), 2)
+
+    def test_transaction_edit_and_sinking_fund_custom_contribute(self):
+        cat_groc = BudgetCategory.objects.get(household=self.sanderson, name="Groceries")
+        tx = Transaction.objects.create(
+            household=self.sanderson,
+            owner=self.user_a,
+            scope=SCOPE_HOUSEHOLD,
+            category=cat_groc,
+            date=date.today(),
+            amount=Decimal("42.00"),
+            merchant="Trader Joes",
+        )
+        sf = SinkingFund.objects.create(
+            household=self.sanderson,
+            owner=self.user_a,
+            scope=SCOPE_HOUSEHOLD,
+            name="Car Tires",
+            target_amount=Decimal("800.00"),
+            current_balance=Decimal("100.00"),
+            monthly_contribution=Decimal("75.00"),
+        )
+        c = Client()
+        c.force_login(self.user_a)
+        r_tx = c.post(
+            reverse("transaction_edit", args=[tx.id]),
+            {"merchant": "Trader Joe's Market", "amount": "55.25", "category_id": cat_groc.id, "scope": SCOPE_HOUSEHOLD},
+        )
+        self.assertEqual(r_tx.status_code, 302)
+        tx.refresh_from_db()
+        self.assertEqual(tx.merchant, "Trader Joe's Market")
+        self.assertEqual(tx.amount, Decimal("55.25"))
+
+        # Default 1-tap monthly contribution ($75.00)
+        c.post(reverse("sinking_fund_contribute", args=[sf.id]), {})
+        sf.refresh_from_db()
+        self.assertEqual(sf.current_balance, Decimal("175.00"))
+
+        # Custom negative withdrawal (-25.00)
+        c.post(reverse("sinking_fund_contribute", args=[sf.id]), {"amount": "-25.00"})
+        sf.refresh_from_db()
+        self.assertEqual(sf.current_balance, Decimal("150.00"))
+
+    def test_personal_vs_household_scope_isolation_and_superuser_switch(self):
+        user_a2 = User.objects.create_user(username="caleb_housemate", email="caleb2@example.com")
+        HouseholdMembership.objects.create(user=user_a2, household=self.sanderson, role=HouseholdMembership.ROLE_MEMBER)
+        cat_groc = BudgetCategory.objects.get(household=self.sanderson, name="Groceries")
+
+        Transaction.objects.create(
+            household=self.sanderson,
+            owner=self.user_a,
+            scope=SCOPE_PERSONAL,
+            category=cat_groc,
+            date=date.today(),
+            amount=Decimal("99.00"),
+            merchant="Secret Gift",
+        )
+        Transaction.objects.create(
+            household=self.sanderson,
+            owner=self.user_a,
+            scope=SCOPE_HOUSEHOLD,
+            category=cat_groc,
+            date=date.today(),
+            amount=Decimal("50.00"),
+            merchant="Shared Milk",
+        )
+        WorkItem.objects.create(
+            household=self.sanderson,
+            owner=self.user_a,
+            scope=SCOPE_PERSONAL,
+            title="Private Task",
+            status=WorkItem.STATUS_TODO,
+        )
+
+        # Housemate should NOT see user_a's personal transaction
+        ov_other = compute_budget_overview(self.sanderson, period="M", scope="all", user=user_a2)
+        self.assertEqual(ov_other["one_time_total"], Decimal("50.00"))
+        # Owner SHOULD see both personal + shared in scope="all", and only personal in scope="personal"
+        ov_owner_all = compute_budget_overview(self.sanderson, period="M", scope="all", user=self.user_a)
+        self.assertEqual(ov_owner_all["one_time_total"], Decimal("149.00"))
+        ov_owner_personal = compute_budget_overview(self.sanderson, period="M", scope="personal", user=self.user_a)
+        self.assertEqual(ov_owner_personal["one_time_total"], Decimal("99.00"))
+
+        # Regular user cannot switch into another household; superuser can
+        c_reg = Client()
+        c_reg.force_login(user_a2)
+        c_reg.get(reverse("switch_household", args=[self.crabshack.slug]))
+        self.assertIsNone(c_reg.session.get("active_household_slug"))
+
+        self.user_a.is_superuser = True
+        self.user_a.save(update_fields=["is_superuser"])
+        c_admin = Client()
+        c_admin.force_login(self.user_a)
+        c_admin.get(reverse("switch_household", args=[self.crabshack.slug]))
+        self.assertEqual(c_admin.session.get("active_household_slug"), self.crabshack.slug)
+
+    def test_quick_apps_add_and_delete(self):
+        c = Client()
+        c.force_login(self.user_a)
+        r_add = c.post(
+            reverse("quick_app_add"),
+            {"name": "Jellyfin", "url": "https://jellyfin.caciel.net", "color": "#8B5CF6", "badge": "JF"},
+        )
+        self.assertEqual(r_add.status_code, 302)
+        pref = DashboardPreference.objects.get(user=self.user_a, household=self.sanderson)
+        self.assertTrue(any(a["name"] == "Jellyfin" for a in pref.quick_apps_json))
+        idx = next(i for i, a in enumerate(pref.quick_apps_json) if a["name"] == "Jellyfin")
+
+        r_del = c.post(reverse("quick_app_delete"), {"index": str(idx)})
+        self.assertEqual(r_del.status_code, 302)
+        pref.refresh_from_db()
+        self.assertFalse(any(a["name"] == "Jellyfin" for a in pref.quick_apps_json))
+
+    def test_receipt_scanner_missing_key_and_mocked_gemini(self):
+        with override_settings(GEMINI_API_KEY=""):
+            res = scan_receipt_image(b"fake-bytes", "image/jpeg", ["Groceries", "Dining Out"])
+            self.assertFalse(res["ok"])
+            self.assertIn("GEMINI_API_KEY", res["error"])
+
+        c = Client()
+        c.force_login(self.user_a)
+        fake_file = SimpleUploadedFile("receipt.jpg", b"jpegdata", content_type="image/jpeg")
+        with override_settings(GEMINI_API_KEY="test-key"), patch("core.services.receipt_scanner.httpx.Client") as mock_httpx:
+            inst = MagicMock()
+            inst.__enter__.return_value = inst
+            inst.__exit__.return_value = False
+            resp = MagicMock()
+            resp.status_code = 200
+            resp.json.return_value = {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": '{"merchant":"Costco","amount":"142.37","date":"2026-12-01","category":"Groceries","notes":"Bulk food"}'
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+            inst.post.return_value = resp
+            mock_httpx.return_value = inst
+
+            r_scan = c.post(reverse("receipt_scan"), {"receipt": fake_file})
+            self.assertEqual(r_scan.status_code, 200)
+            payload = r_scan.json()
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["merchant"], "Costco")
+            self.assertEqual(payload["amount"], "142.37")
 
 

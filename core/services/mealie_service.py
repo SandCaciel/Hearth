@@ -130,8 +130,8 @@ def get_today_and_week_meals(household) -> dict[str, Any]:
     base = _base_url()
     token, group_slug, matches = _resolve_household_mealie_auth(household)
     links = {
-        "recipes_url": f"{base}/g/{group_slug}/",
-        "planner_url": f"{base}/household/mealplan/planner/view",
+        "recipes_url": f"{base}/g/{group_slug}",
+        "planner_url": f"{base}/household/mealplan/planner",
         "tokens_url": f"{base}/user/profile/api-tokens",
     }
     if not token or not matches:
@@ -241,8 +241,8 @@ def get_shopping_lists(household) -> dict[str, Any]:
     base = _base_url()
     token, group_slug, matches = _resolve_household_mealie_auth(household)
     links = {
-        "create_list_url": f"{base}/household/shopping/lists",
-        "recipes_url": f"{base}/g/{group_slug}/",
+        "create_list_url": f"{base}/shopping-lists",
+        "recipes_url": f"{base}/g/{group_slug}",
         "tokens_url": f"{base}/user/profile/api-tokens",
     }
     if not token or not matches:
@@ -287,7 +287,7 @@ def get_shopping_lists(household) -> dict[str, Any]:
                 {
                     "id": lst.get("id"),
                     "name": lst.get("name") or "Shopping List",
-                    "url": f"{base}/household/shopping/lists/{lst.get('id')}",
+                    "url": f"{base}/shopping-lists/{lst.get('id')}",
                 }
                 for lst in raw_lists
             ]
@@ -310,7 +310,7 @@ def get_shopping_lists(household) -> dict[str, Any]:
                 "needs_household_token": False,
                 "list_id": first.get("id"),
                 "list_name": first.get("name") or "Shopping List",
-                "list_url": f"{base}/household/shopping/lists/{first.get('id')}",
+                "list_url": f"{base}/shopping-lists/{first.get('id')}",
                 "lists": lists_summary,
                 "items": items,
                 **links,

@@ -19,6 +19,8 @@ from core.models import (
     GroceryPriceLog,
     Household,
     PushSubscription,
+    RecurringBill,
+    SCOPE_HOUSEHOLD,
     SinkingFund,
     Transaction,
     WorkItem,
@@ -164,7 +166,38 @@ class TransactionIn(Schema):
     sinking_fund_id: Optional[int] = None
     date: Optional[date] = None
     source: str = Transaction.SOURCE_MANUAL
+    scope: str = SCOPE_HOUSEHOLD
     notes: str = ""
+
+
+class TransactionPatch(Schema):
+    merchant: Optional[str] = None
+    amount: Optional[Decimal] = None
+    category_id: Optional[int] = None
+    date: Optional[date] = None
+    scope: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class BillIn(Schema):
+    name: str
+    bill_type: str = RecurringBill.BILL_FIXED
+    amount: Decimal
+    due_day: Optional[int] = None
+    category_id: Optional[int] = None
+    scope: str = SCOPE_HOUSEHOLD
+    notes: str = ""
+
+
+class BillPatch(Schema):
+    name: Optional[str] = None
+    bill_type: Optional[str] = None
+    amount: Optional[Decimal] = None
+    due_day: Optional[int] = None
+    category_id: Optional[int] = None
+    scope: Optional[str] = None
+    is_active: Optional[bool] = None
+    notes: Optional[str] = None
 
 
 class SinkingFundIn(Schema):
@@ -503,6 +536,8 @@ def create_transaction(request, payload: TransactionIn):
     sf = SinkingFund.objects.filter(household=hh, id=payload.sinking_fund_id).first() if payload.sinking_fund_id else None
     tx = Transaction.objects.create(
         household=hh,
+        owner=user,
+        scope=payload.scope,
         category=cat,
         sinking_fund=sf,
         date=payload.date or timezone.localdate(),
@@ -513,6 +548,85 @@ def create_transaction(request, payload: TransactionIn):
         created_by=user,
     )
     return {"id": tx.id, "merchant": tx.merchant, "amount": float(tx.amount), "date": tx.date.isoformat()}
+
+
+@api.patch("/transactions/{tx_id}", auth=SessionOrBearerAuth())
+def update_transaction(request, tx_id: int, payload: TransactionPatch):
+    _, hh = _resolve_context(request, require_write=True)
+    tx = Transaction.objects.filter(household=hh, id=tx_id).first()
+    if not tx:
+        raise HttpError(404, "Transaction not found")
+    data = payload.dict(exclude_unset=True)
+    if "category_id" in data:
+        cid = data.pop("category_id")
+        tx.category = BudgetCategory.objects.filter(household=hh, id=cid).first() if cid else None
+    for f, v in data.items():
+        setattr(tx, f, v)
+    tx.save()
+    return {"id": tx.id, "merchant": tx.merchant, "amount": float(tx.amount), "date": tx.date.isoformat()}
+
+
+@api.get("/bills", auth=SessionOrBearerAuth())
+def list_bills(request):
+    _, hh = _resolve_context(request)
+    return [
+        {
+            "id": b.id,
+            "name": b.name,
+            "bill_type": b.bill_type,
+            "amount": float(b.amount),
+            "due_day": b.due_day,
+            "category_id": b.category_id,
+            "scope": b.scope,
+            "is_active": b.is_active,
+            "notes": b.notes,
+        }
+        for b in RecurringBill.objects.filter(household=hh)
+    ]
+
+
+@api.post("/bills", auth=SessionOrBearerAuth())
+def create_bill(request, payload: BillIn):
+    user, hh = _resolve_context(request, require_write=True)
+    cat = BudgetCategory.objects.filter(household=hh, id=payload.category_id).first() if payload.category_id else None
+    b = RecurringBill.objects.create(
+        household=hh,
+        owner=user,
+        scope=payload.scope,
+        category=cat,
+        name=payload.name.strip()[:150],
+        bill_type=payload.bill_type,
+        amount=payload.amount,
+        due_day=payload.due_day,
+        notes=payload.notes,
+    )
+    return {"id": b.id, "name": b.name, "bill_type": b.bill_type, "amount": float(b.amount)}
+
+
+@api.patch("/bills/{bill_id}", auth=SessionOrBearerAuth())
+def update_bill(request, bill_id: int, payload: BillPatch):
+    _, hh = _resolve_context(request, require_write=True)
+    b = RecurringBill.objects.filter(household=hh, id=bill_id).first()
+    if not b:
+        raise HttpError(404, "Bill not found")
+    data = payload.dict(exclude_unset=True)
+    if "category_id" in data:
+        cid = data.pop("category_id")
+        b.category = BudgetCategory.objects.filter(household=hh, id=cid).first() if cid else None
+    for f, v in data.items():
+        setattr(b, f, v)
+    b.save()
+    return {"id": b.id, "name": b.name, "bill_type": b.bill_type, "amount": float(b.amount)}
+
+
+@api.delete("/bills/{bill_id}", auth=SessionOrBearerAuth())
+def delete_bill(request, bill_id: int):
+    _, hh = _resolve_context(request, require_write=True)
+    b = RecurringBill.objects.filter(household=hh, id=bill_id).first()
+    if not b:
+        raise HttpError(404, "Bill not found")
+    b.delete()
+    return {"deleted": True}
 
 
 @api.get("/sinking-funds", auth=SessionOrBearerAuth())

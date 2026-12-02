@@ -1,37 +1,95 @@
 {% extends "base.html" %}
-{% block title %}I-70 Traffic Cams{% endblock %}
+{% block title %}Traffic Cams{% endblock %}
 {% block content %}
-<div class="space-y-4">
-  <div class="flex flex-wrap items-center justify-between gap-2">
+<div class="space-y-4" x-data="trafficPage()">
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
     <div>
       <h1 class="text-lg font-semibold">{{ corridor }}</h1>
-      <p class="text-xs h-muted">Live MoDOT Gateway Guide HLS feeds for {{ active_household.name }}</p>
+      <p class="text-xs h-muted">Single-stream mobile-friendly player for {{ active_household.name }} (prevents MoDOT stream throttling)</p>
     </div>
-    <form method="post" action="{% url 'traffic_refresh' %}">
-      {% csrf_token %}
-      <button type="submit" class="px-3 py-2 rounded-xl text-xs font-semibold" style="background:var(--h-sky-soft);color:var(--h-sky);">↻ Refresh MoDOT Feed</button>
-    </form>
+    <div class="flex flex-wrap gap-2">
+      <button type="button" @click="showAdd = !showAdd" class="px-3 py-2 rounded-xl text-xs font-semibold h-card">+ Custom Camera</button>
+      <form method="post" action="{% url 'traffic_refresh' %}">
+        {% csrf_token %}
+        <button type="submit" class="px-3 py-2 rounded-xl text-xs font-semibold" style="background:var(--h-sky-soft);color:var(--h-sky);">↻ Refresh MoDOT Feed</button>
+      </form>
+    </div>
   </div>
 
-  <div class="grid sm:grid-cols-2 gap-4">
-    {% for cam in traffic_cameras %}
-    <div class="h-card rounded-2xl p-3 space-y-2">
-      <div class="flex items-center justify-between text-xs">
-        <span class="font-semibold truncate">{{ cam.name }}</span>
-        <span class="text-emerald-400 font-semibold flex-shrink-0">● LIVE</span>
-      </div>
-      <div class="rounded-xl overflow-hidden bg-black aspect-video border h-border">
-        <video class="w-full h-full object-cover modot-hls" data-stream="{{ cam.stream_url }}" controls autoplay muted playsinline></video>
+  <!-- Add Custom Camera Form -->
+  <form x-show="showAdd" x-cloak method="post" action="{% url 'traffic_add_camera' %}" class="h-card rounded-2xl p-4 space-y-2.5 text-xs">
+    <div class="font-semibold">Add Custom Route Camera (.m3u8 HLS Stream)</div>
+    {% csrf_token %}
+    <div class="grid sm:grid-cols-2 gap-2">
+      <input name="name" type="text" required placeholder="Label (e.g., I-70 @ Mid Rivers)" class="px-3 py-2 rounded-xl h-card-alt outline-none" />
+      <input name="stream_url" type="url" required placeholder="https://.../playlist.m3u8" class="px-3 py-2 rounded-xl h-card-alt outline-none" />
+    </div>
+    <button type="submit" class="px-4 py-2 rounded-xl font-semibold" style="background:var(--h-amber);color:#111827;">Add Camera</button>
+  </form>
+
+  <!-- Active Single HLS Hero Player -->
+  <section class="h-card rounded-2xl p-3 sm:p-4 space-y-3" x-init="$nextTick(() => selectCam(0))">
+    <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+      <span class="font-semibold text-sm" x-text="currentCam() ? currentCam().name : 'No cameras configured'"></span>
+      <div class="flex items-center gap-2">
+        <span class="px-2 py-0.5 rounded-full font-semibold"
+          :style="status === 'live' ? 'background:var(--h-emerald-soft);color:var(--h-emerald);' : (status === 'offline' ? 'background:var(--h-coral-soft);color:var(--h-coral);' : 'background:var(--h-amber-soft);color:var(--h-amber);')"
+          x-text="status === 'live' ? '● LIVE' : (status === 'offline' ? '● STREAM OFFLINE' : '● CONNECTING...')"></span>
+        <button type="button" @click="selectCam(activeIdx)" class="px-2.5 py-1 rounded-lg h-card-alt">↻ Retry</button>
       </div>
     </div>
-    {% endfor %}
-  </div>
+
+    <div class="rounded-xl overflow-hidden bg-black aspect-video relative border h-border">
+      <video x-ref="heroVideo" controls autoplay muted playsinline class="w-full h-full object-cover"></video>
+      <div x-show="status === 'offline'" x-cloak class="absolute inset-0 flex flex-col items-center justify-center p-4 text-center bg-black/80 text-xs space-y-2">
+        <p class="text-rose-400 font-semibold">MoDOT stream did not respond for this camera right now.</p>
+        <p class="h-muted">Tap another camera below or hit Retry.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Camera Selector Grid -->
+  <section class="grid sm:grid-cols-2 gap-2.5">
+    <template x-for="(cam, i) in cams" :key="cam.id">
+      <div class="h-card rounded-2xl p-3 flex items-center justify-between gap-2 transition"
+        :style="activeIdx === i ? 'border-color:var(--h-sky);background:var(--h-sky-soft);' : ''">
+        <button type="button" @click="selectCam(i)" class="flex-1 text-left min-w-0">
+          <div class="text-xs font-semibold truncate" x-text="cam.name"></div>
+          <div class="text-[11px] h-muted truncate" x-text="activeIdx === i ? 'Playing in Hero View' : 'Tap to load live feed'"></div>
+        </button>
+        <form method="post" action="{% url 'traffic_remove_camera' %}">
+          {% csrf_token %}
+          <input type="hidden" name="cam_id" :value="cam.id" />
+          <button type="submit" class="px-2 py-1 text-xs h-muted hover:text-rose-400" title="Remove">✕</button>
+        </form>
+      </div>
+    </template>
+  </section>
 </div>
 {% endblock %}
+
 {% block scripts %}
 <script>
-document.querySelectorAll('video.modot-hls').forEach((v) => {
-  initHlsVideo(v, v.dataset.stream);
-});
+function trafficPage() {
+  const cams = [
+    {% for c in traffic_cameras %}
+    { id: '{{ c.id|escapejs }}', name: '{{ c.name|escapejs }}', url: '{{ c.stream_url|escapejs }}' }{% if not forloop.last %},{% endif %}
+    {% endfor %}
+  ];
+  return {
+    cams,
+    activeIdx: 0,
+    status: 'loading',
+    showAdd: false,
+    currentCam() {
+      return this.cams[this.activeIdx] || null;
+    },
+    selectCam(i) {
+      if (!this.cams[i]) return;
+      this.activeIdx = i;
+      initHlsVideo(this.$refs.heroVideo, this.cams[i].url, (st) => { this.status = st; });
+    }
+  };
+}
 </script>
 {% endblock %}

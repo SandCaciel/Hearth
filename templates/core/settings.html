@@ -5,12 +5,12 @@
 
   <!-- Household Profile -->
   <section class="h-card rounded-2xl p-4 space-y-3">
-    <div class="flex items-start justify-between">
-      <div>
-        <h1 class="text-base font-semibold">{{ active_household.name }}</h1>
-        <p class="text-xs h-muted mt-0.5">Authentik group: <code>{{ active_household.authentik_group|default:"manual" }}</code></p>
+    <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
+      <div class="min-w-0">
+        <h1 class="text-base font-semibold truncate">{{ active_household.name }}</h1>
+        <p class="text-xs h-muted mt-0.5 break-all">Authentik group: <code>{{ active_household.authentik_group|default:"manual" }}</code></p>
       </div>
-      <span class="text-xs px-2.5 py-0.5 rounded-full font-medium" style="background:var(--h-emerald-soft);color:var(--h-emerald);">Multi-Tenant Isolated</span>
+      <span class="self-start text-xs px-2.5 py-0.5 rounded-full font-medium flex-shrink-0" style="background:var(--h-emerald-soft);color:var(--h-emerald);">Multi-Tenant Isolated</span>
     </div>
     <div class="flex flex-wrap gap-2 pt-2 border-t h-border">
       {% for m in members %}
@@ -19,18 +19,58 @@
     </div>
   </section>
 
+  <!-- Quick Apps Customizer -->
+  <section id="apps" class="h-card rounded-2xl p-4 space-y-3">
+    <div>
+      <span class="text-xs font-semibold uppercase tracking-wider h-muted">Quick Apps Launcher</span>
+      <p class="text-xs h-muted mt-0.5">Customize which apps or custom webpages show up on your Home screen.</p>
+    </div>
+    <div class="space-y-1.5">
+      {% for app in prefs.quick_apps_json %}
+      <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl h-card-alt text-xs">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="w-6 h-6 rounded-md flex items-center justify-center font-bold flex-shrink-0" style="background:{{ app.color }}22;color:{{ app.color }};">{{ app.badge }}</span>
+          <div class="min-w-0">
+            <div class="font-medium truncate">{{ app.name }}</div>
+            <div class="h-muted truncate">{{ app.url }}</div>
+          </div>
+        </div>
+        <form method="post" action="{% url 'quick_app_delete' %}" class="flex-shrink-0">
+          {% csrf_token %}
+          <input type="hidden" name="index" value="{{ forloop.counter0 }}" />
+          <input type="hidden" name="next" value="/settings/#apps" />
+          <button type="submit" class="px-2 py-1 text-rose-400 hover:underline">Remove</button>
+        </form>
+      </div>
+      {% endfor %}
+    </div>
+    <form method="post" action="{% url 'quick_app_add' %}" class="pt-2 border-t h-border space-y-2 text-xs">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="/settings/#apps" />
+      <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+        <input name="name" type="text" required placeholder="App name (e.g., YouTube)" class="px-3 py-2 rounded-xl h-card-alt outline-none" />
+        <input name="url" type="url" required placeholder="https://..." class="sm:col-span-2 px-3 py-2 rounded-xl h-card-alt outline-none" />
+        <div class="flex gap-2">
+          <input name="badge" type="text" maxlength="3" placeholder="Tag" class="w-16 px-2.5 py-2 rounded-xl h-card-alt outline-none" />
+          <input name="color" type="color" value="#F59E0B" class="w-12 h-9 rounded-xl h-card-alt" />
+        </div>
+      </div>
+      <button type="submit" class="px-4 py-2 rounded-xl font-semibold" style="background:var(--h-amber);color:#111827;">+ Add Quick App</button>
+    </form>
+  </section>
+
   <!-- Mealie Per-Household Sync -->
   <section id="mealie" class="h-card rounded-2xl p-4 space-y-3">
-    <div class="flex items-center justify-between gap-2">
+    <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
       <div>
         <span class="text-xs font-semibold uppercase tracking-wider h-muted">Mealie Household Integration</span>
         <p class="text-xs h-muted mt-0.5">Connect {{ active_household.name }}'s own Mealie API token so its shopping lists &amp; meal plans stay isolated.</p>
       </div>
-      <a href="{{ mealie_tokens_url }}" target="_blank" class="text-xs font-medium flex-shrink-0" style="color:var(--h-sky);">Get Mealie Token ↗</a>
+      <a href="{{ mealie_tokens_url }}" target="_blank" class="self-start text-xs font-medium flex-shrink-0" style="color:var(--h-sky);">Get Mealie Token ↗</a>
     </div>
     <form method="post" action="{% url 'update_mealie_token' %}" class="space-y-2.5 text-xs">
       {% csrf_token %}
-      <div class="grid sm:grid-cols-2 gap-2">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <div>
           <label class="h-muted block mb-1">Mealie Household Slug</label>
           <input name="mealie_household_slug" type="text" value="{{ active_household.mealie_household_slug }}" placeholder="e.g., parks-household" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none" />
@@ -40,7 +80,7 @@
           <input name="mealie_api_token" type="password" placeholder="{% if active_household.mealie_api_token %}•••••••• (leave blank to keep){% else %}Paste Mealie token{% endif %}" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none" />
         </div>
       </div>
-      <div class="flex gap-2">
+      <div class="flex flex-wrap gap-2">
         <button type="submit" class="px-4 py-2 rounded-xl font-semibold" style="background:var(--h-sky-soft);color:var(--h-sky);">Save Mealie Settings</button>
         {% if active_household.mealie_api_token %}
         <button type="submit" name="clear" value="1" class="px-3 py-2 rounded-xl h-card-alt h-muted">Clear Custom Token</button>
@@ -51,20 +91,24 @@
 
   <!-- Two-Way Google Calendar Sync -->
   <section id="gcal" class="h-card rounded-2xl p-4 space-y-3">
-    <div class="flex items-center justify-between">
-      <div>
-        <span class="text-xs font-semibold uppercase tracking-wider h-muted">Google Calendar Two-Way Sync</span>
-        <p class="text-xs h-muted mt-0.5">Events from Google Calendar appear on Hearth; Hearth tasks with due dates push to Google Calendar.</p>
-      </div>
+    <div>
+      <span class="text-xs font-semibold uppercase tracking-wider h-muted">Google Calendar Two-Way Sync</span>
+      <p class="text-xs h-muted mt-0.5">Events from your Google Calendar stay private to you by default unless shared with {{ active_household.name }}.</p>
     </div>
 
     {% if gcal_conn and gcal_conn.access_token %}
-      <div class="h-card-alt rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div class="h-card-alt rounded-xl p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 text-xs">
         <div>
           <div class="font-semibold" style="color:var(--h-emerald);">● Connected ({{ gcal_conn.calendar_name }})</div>
           <div class="h-muted">Last synced: {{ gcal_conn.last_synced_at|default:"Not yet" }}</div>
         </div>
-        <div class="flex gap-2">
+        <div class="flex flex-wrap gap-2">
+          <form method="post" action="{% url 'google_calendar_toggle_share' %}">
+            {% csrf_token %}
+            <button type="submit" class="px-3 py-1.5 rounded-lg h-card font-medium" style="color:{% if gcal_conn.share_with_household %}var(--h-sky){% else %}var(--h-muted){% endif %};">
+              {% if gcal_conn.share_with_household %}Shared w/ Household{% else %}Private (Only Me){% endif %}
+            </button>
+          </form>
           <form method="post" action="{% url 'google_calendar_sync' %}">
             {% csrf_token %}
             <button type="submit" class="px-3 py-1.5 rounded-lg font-semibold" style="background:var(--h-amber);color:#111827;">Sync Now</button>
@@ -80,12 +124,12 @@
         {% if gcal_configured %}
           <a href="{% url 'google_calendar_connect' %}" class="inline-block px-4 py-2 rounded-xl font-semibold" style="background:var(--h-amber);color:#111827;">Connect Google Calendar (2-Way OAuth)</a>
           <div class="h-card-alt rounded-xl p-3 space-y-1.5">
-            <div class="font-semibold">Google Cloud OAuth Setup Checklist (fixes <code>redirect_uri_mismatch</code>)</div>
-            <p class="h-muted">1. Open Google Cloud Console → <strong>APIs &amp; Services → Credentials</strong> for client <code>{{ gcal_client_id_hint }}</code>.</p>
-            <p class="h-muted">2. Enable <strong>Google Calendar API</strong> and add this exact <strong>Authorized Redirect URI</strong>:</p>
-            <div class="flex items-center gap-2">
+            <div class="font-semibold">Google Cloud OAuth Setup Checklist</div>
+            <p class="h-muted break-all">1. Edit OAuth Client <code>{{ gcal_client_id_hint }}</code> in Google Cloud Console.</p>
+            <p class="h-muted">2. Enable <strong>Google Calendar API</strong> and add Authorized Redirect URI:</p>
+            <div class="flex flex-col sm:flex-row sm:items-center gap-2">
               <code id="gcal-uri" class="flex-1 px-2.5 py-1.5 rounded-lg h-card break-all select-all">{{ gcal_redirect_uri }}</code>
-              <button type="button" onclick="navigator.clipboard.writeText(document.getElementById('gcal-uri').textContent)" class="px-2.5 py-1.5 rounded-lg font-medium" style="background:var(--h-amber-soft);color:var(--h-amber);">Copy</button>
+              <button type="button" onclick="navigator.clipboard.writeText(document.getElementById('gcal-uri').textContent)" class="self-start px-3 py-1.5 rounded-lg font-medium flex-shrink-0" style="background:var(--h-amber-soft);color:var(--h-amber);">Copy</button>
             </div>
           </div>
         {% else %}
@@ -94,20 +138,20 @@
       </div>
     {% endif %}
 
-    <form method="post" action="{% url 'google_calendar_save_ics' %}" class="pt-2 border-t h-border flex flex-wrap gap-2 text-xs">
+    <form method="post" action="{% url 'google_calendar_save_ics' %}" class="pt-2 border-t h-border flex flex-col sm:flex-row gap-2 text-xs">
       {% csrf_token %}
-      <input name="ics_feed_url" type="url" value="{{ gcal_conn.ics_feed_url|default:'' }}" placeholder="Optional: Google Secret iCal (.ics) URL for read-only import" class="flex-1 min-w-[220px] px-3 py-2 rounded-xl h-card-alt outline-none" />
-      <button type="submit" class="px-3 py-2 rounded-xl font-semibold h-card-alt">Save ICS Feed</button>
+      <input name="ics_feed_url" type="url" value="{{ gcal_conn.ics_feed_url|default:'' }}" placeholder="Optional: Google Secret iCal (.ics) URL" class="flex-1 px-3 py-2 rounded-xl h-card-alt outline-none" />
+      <button type="submit" class="px-3 py-2 rounded-xl font-semibold h-card-alt flex-shrink-0">Save ICS Feed</button>
     </form>
   </section>
 
-  <!-- CrabShack / Traffic Cameras Toggle -->
-  <section class="h-card rounded-2xl p-4 flex items-center justify-between gap-3">
+  <!-- Traffic Cameras Toggle -->
+  <section class="h-card rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
     <div>
-      <div class="text-sm font-semibold">Live MoDOT Traffic Cameras (Wentzville ↔ Foristell)</div>
-      <div class="text-xs h-muted">Shows 8 live I-70 HLS traffic feeds on Home &amp; /traffic/ (auto-enabled for CrabShack).</div>
+      <div class="text-sm font-semibold">Live Traffic Cameras</div>
+      <div class="text-xs h-muted">Shows highway HLS camera feeds on Home &amp; /traffic/ (auto-enabled for CrabShack; customizable on /traffic/).</div>
     </div>
-    <form method="post" action="{% url 'traffic_toggle' %}">
+    <form method="post" action="{% url 'traffic_toggle' %}" class="flex-shrink-0">
       {% csrf_token %}
       <button type="submit" class="px-3.5 py-2 rounded-xl text-xs font-semibold" style="background:{% if active_household.enable_traffic_cameras %}var(--h-sky-soft){% else %}var(--h-card-alt){% endif %};color:{% if active_household.enable_traffic_cameras %}var(--h-sky){% else %}var(--h-muted){% endif %};">
         {% if active_household.enable_traffic_cameras %}Enabled{% else %}Disabled{% endif %}
@@ -117,12 +161,12 @@
 
   <!-- Mobile Push & Discord Notifications -->
   <section class="h-card rounded-2xl p-4 space-y-3" x-data="{ pushStatus: '{{ push_sub_count }} device(s) subscribed' }">
-    <div class="flex items-center justify-between gap-2">
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
       <div>
         <span class="text-xs font-semibold uppercase tracking-wider h-muted">Mobile Push &amp; Discord Alerts</span>
         <div class="text-xs h-muted mt-0.5" x-text="pushStatus"></div>
       </div>
-      <div class="flex gap-2">
+      <div class="flex flex-wrap gap-2">
         <button type="button" onclick="enableHearthWebPush()" class="px-3 py-1.5 rounded-xl text-xs font-semibold" style="background:var(--h-emerald-soft);color:var(--h-emerald);">Enable Phone Push</button>
         <form method="post" action="{% url 'test_notification' %}">
           {% csrf_token %}
@@ -130,14 +174,14 @@
         </form>
       </div>
     </div>
-    <p class="text-xs h-muted">iPhone/iPad: tap <strong>Share → Add to Home Screen</strong> in Safari first, open Hearth from your Home Screen, then tap <strong>Enable Phone Push</strong>.</p>
+    <p class="text-xs h-muted">iPhone/iPad: tap <strong>Share → Add to Home Screen</strong> in Safari first, launch Hearth from your Home Screen, then tap <strong>Enable Phone Push</strong>.</p>
     <form method="post" action="{% url 'update_notifications' %}" class="space-y-2.5 text-xs pt-2 border-t h-border">
       {% csrf_token %}
       <div>
         <label class="h-muted block mb-1">Household Discord Webhook URL</label>
         <input name="discord_webhook_url" type="url" value="{{ active_household.discord_webhook_url }}" placeholder="https://discord.com/api/webhooks/..." class="w-full px-3 py-2 rounded-xl h-card-alt outline-none" />
       </div>
-      <div class="grid grid-cols-3 gap-2">
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
         <div><label class="h-muted block mb-1">Morning Brief</label><input name="morning_brief_time" type="time" value="{{ user.morning_brief_time }}" class="w-full px-2.5 py-2 rounded-xl h-card-alt outline-none" /></div>
         <div><label class="h-muted block mb-1">Quiet Start</label><input name="quiet_hours_start" type="time" value="{{ user.quiet_hours_start }}" class="w-full px-2.5 py-2 rounded-xl h-card-alt outline-none" /></div>
         <div><label class="h-muted block mb-1">Quiet End</label><input name="quiet_hours_end" type="time" value="{{ user.quiet_hours_end }}" class="w-full px-2.5 py-2 rounded-xl h-card-alt outline-none" /></div>
@@ -148,7 +192,7 @@
 
   <!-- Scoped API Keys & OpenAPI Docs -->
   <section class="h-card rounded-2xl p-4 space-y-3">
-    <div class="flex items-center justify-between">
+    <div class="flex flex-wrap items-center justify-between gap-2">
       <span class="text-xs font-semibold uppercase tracking-wider h-muted">OpenAPI 3.1 &amp; Local AI Keys</span>
       <a href="/api/v1/docs" target="_blank" class="text-xs font-mono" style="color:var(--h-sky);">/api/v1/docs ↗</a>
     </div>
@@ -158,23 +202,25 @@
       <code class="block break-all select-all">{{ new_raw_key }}</code>
     </div>
     {% endif %}
-    <form method="post" action="{% url 'create_api_key' %}" class="flex gap-2 text-xs">
+    <form method="post" action="{% url 'create_api_key' %}" class="flex flex-col sm:flex-row gap-2 text-xs">
       {% csrf_token %}
       <input name="name" type="text" required placeholder="Key label (e.g., Roko, Local LLM)" class="flex-1 px-3 py-2 rounded-xl h-card-alt outline-none" />
-      <select name="scope" class="px-2.5 py-2 rounded-xl h-card-alt outline-none">
-        <option value="write">Read/Write</option>
-        <option value="read">Read Only</option>
-      </select>
-      <button type="submit" class="px-3 py-2 rounded-xl font-semibold" style="background:var(--h-amber);color:#111827;">Create</button>
+      <div class="flex gap-2">
+        <select name="scope" class="flex-1 sm:flex-none px-2.5 py-2 rounded-xl h-card-alt outline-none">
+          <option value="write">Read/Write</option>
+          <option value="read">Read Only</option>
+        </select>
+        <button type="submit" class="px-3.5 py-2 rounded-xl font-semibold flex-shrink-0" style="background:var(--h-amber);color:#111827;">Create</button>
+      </div>
     </form>
     <div class="space-y-1.5">
       {% for k in api_keys %}
-      <div class="flex items-center justify-between px-3 py-2 rounded-xl h-card-alt text-xs">
-        <div>
+      <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl h-card-alt text-xs">
+        <div class="min-w-0 truncate">
           <span class="font-medium">{{ k.name }}</span>
           <span class="h-muted">· <code>{{ k.prefix }}…</code> · {{ k.scope }}</span>
         </div>
-        <form method="post" action="{% url 'revoke_api_key' k.id %}">
+        <form method="post" action="{% url 'revoke_api_key' k.id %}" class="flex-shrink-0">
           {% csrf_token %}
           <button type="submit" class="text-rose-400 hover:underline">Revoke</button>
         </form>

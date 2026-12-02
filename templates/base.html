@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="overflow-x-hidden">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -58,9 +58,10 @@
     .tabular-nums { font-variant-numeric: tabular-nums; }
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    [x-cloak] { display: none !important; }
   </style>
 </head>
-<body class="{% if hearth_theme == 'light' %}hearth-light{% else %}hearth-dark{% endif %} min-h-screen antialiased flex flex-col md:flex-row">
+<body class="{% if hearth_theme == 'light' %}hearth-light{% else %}hearth-dark{% endif %} min-h-screen antialiased flex flex-col md:flex-row overflow-x-hidden">
 
   {% if user.is_authenticated and active_household %}
   <!-- Desktop Left Sidebar -->
@@ -81,15 +82,27 @@
           <span class="truncate">{{ active_household.name }}</span>
           <span class="h-muted">▾</span>
         </button>
-        <div x-show="open" @click.away="open = false" class="mt-1.5 w-full h-card rounded-xl p-1.5 shadow-xl space-y-1 z-30">
+        <div x-show="open" @click.away="open = false" x-cloak class="mt-1.5 w-full h-card rounded-xl p-1.5 shadow-xl space-y-1 z-30">
+          <div class="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider h-muted">My Households</div>
           {% for h in user_households %}
             <a href="{% url 'switch_household' h.slug %}?next={{ request.get_full_path|urlencode }}"
                class="block px-2.5 py-2 rounded-lg text-xs flex items-center justify-between {% if h.slug == active_household.slug %}font-semibold{% endif %}"
                style="{% if h.slug == active_household.slug %}background:var(--h-amber-soft);color:var(--h-amber);{% endif %}">
-              <span>{{ h.name }}</span>
+              <span class="truncate">{{ h.name }}</span>
               {% if h.enable_traffic_cameras %}<span class="text-[10px]">📹</span>{% endif %}
             </a>
           {% endfor %}
+          {% if admin_all_households %}
+            <div class="px-2 pt-2 pb-1 border-t h-border text-[10px] font-semibold uppercase tracking-wider" style="color:var(--h-amber);">Admin · All Households</div>
+            {% for h in admin_all_households %}
+              <a href="{% url 'switch_household' h.slug %}?next={{ request.get_full_path|urlencode }}"
+                 class="block px-2.5 py-2 rounded-lg text-xs flex items-center justify-between {% if h.slug == active_household.slug %}font-semibold{% endif %}"
+                 style="{% if h.slug == active_household.slug %}background:var(--h-amber-soft);color:var(--h-amber);{% endif %}">
+                <span class="truncate">{{ h.name }}</span>
+                {% if h.enable_traffic_cameras %}<span class="text-[10px]">📹</span>{% endif %}
+              </a>
+            {% endfor %}
+          {% endif %}
         </div>
       </div>
 
@@ -119,25 +132,37 @@
   {% endif %}
 
   <!-- Main Column -->
-  <div class="flex-1 flex flex-col min-w-0 pb-20 md:pb-6">
+  <div class="flex-1 flex flex-col min-w-0 pb-24 md:pb-6">
     {% if user.is_authenticated and active_household %}
     <!-- Top Header -->
-    <header class="h-nav border-b px-4 py-2.5 sticky top-0 z-20 flex items-center justify-between gap-2">
-      <div class="flex items-center gap-2 md:hidden relative" x-data="{ open: false }">
-        <button @click="open = !open" type="button" class="px-3 py-1.5 rounded-full h-card-alt text-xs font-semibold flex items-center gap-1.5">
+    <header class="h-nav border-b px-3 sm:px-4 py-2.5 sticky top-0 z-20 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2 md:hidden relative min-w-0" x-data="{ open: false }">
+        <button @click="open = !open" type="button" class="px-3 py-1.5 rounded-full h-card-alt text-xs font-semibold flex items-center gap-1.5 max-w-[200px]">
           <span style="color:var(--h-amber);">🏠</span>
-          <span>{{ active_household.name }}</span>
+          <span class="truncate">{{ active_household.name }}</span>
           <span class="h-muted">▾</span>
         </button>
-        <div x-show="open" @click.away="open = false" class="absolute left-0 top-10 w-52 h-card rounded-xl p-1.5 shadow-xl space-y-1 z-40">
+        <div x-show="open" @click.away="open = false" x-cloak class="absolute left-0 top-10 w-60 h-card rounded-xl p-1.5 shadow-xl space-y-1 z-40">
+          <div class="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider h-muted">My Households</div>
           {% for h in user_households %}
             <a href="{% url 'switch_household' h.slug %}?next={{ request.get_full_path|urlencode }}"
                class="block px-2.5 py-2 rounded-lg text-xs flex items-center justify-between"
                style="{% if h.slug == active_household.slug %}background:var(--h-amber-soft);color:var(--h-amber);{% endif %}">
-              <span>{{ h.name }}</span>
+              <span class="truncate">{{ h.name }}</span>
               {% if h.enable_traffic_cameras %}<span>📹</span>{% endif %}
             </a>
           {% endfor %}
+          {% if admin_all_households %}
+            <div class="px-2 pt-2 pb-1 border-t h-border text-[10px] font-semibold uppercase tracking-wider" style="color:var(--h-amber);">Admin · All Households</div>
+            {% for h in admin_all_households %}
+              <a href="{% url 'switch_household' h.slug %}?next={{ request.get_full_path|urlencode }}"
+                 class="block px-2.5 py-2 rounded-lg text-xs flex items-center justify-between"
+                 style="{% if h.slug == active_household.slug %}background:var(--h-amber-soft);color:var(--h-amber);{% endif %}">
+                <span class="truncate">{{ h.name }}</span>
+                {% if h.enable_traffic_cameras %}<span>📹</span>{% endif %}
+              </a>
+            {% endfor %}
+          {% endif %}
         </div>
       </div>
 
@@ -149,7 +174,7 @@
         {% endif %}
       </div>
 
-      <div class="flex items-center gap-2">
+      <div class="flex items-center gap-2 flex-shrink-0">
         <form method="post" action="{% url 'toggle_theme' %}" class="md:hidden">
           {% csrf_token %}
           <input type="hidden" name="next" value="{{ request.get_full_path }}" />
@@ -166,7 +191,7 @@
     {% endif %}
 
     {% if messages %}
-    <div class="px-4 pt-3 max-w-5xl w-full mx-auto space-y-1.5">
+    <div class="px-3 sm:px-4 pt-3 max-w-5xl w-full mx-auto space-y-1.5">
       {% for message in messages %}
       <div class="px-3.5 py-2.5 rounded-xl text-xs font-medium h-card flex items-center justify-between" style="border-color:var(--h-amber);">
         <span>{{ message }}</span>
@@ -175,7 +200,7 @@
     </div>
     {% endif %}
 
-    <main class="flex-1 px-4 py-4 max-w-5xl w-full mx-auto">
+    <main class="flex-1 px-3 sm:px-4 py-4 max-w-5xl w-full mx-auto">
       {% block content %}{% endblock %}
     </main>
   </div>
@@ -205,18 +230,33 @@
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
-    function initHlsVideo(videoEl, url) {
+    function initHlsVideo(videoEl, url, onStatus) {
       if (!videoEl || !url) return;
-      if (videoEl._hls) { videoEl._hls.destroy(); videoEl._hls = null; }
+      if (videoEl._hls) {
+        try { videoEl._hls.destroy(); } catch (e) {}
+        videoEl._hls = null;
+      }
+      if (onStatus) onStatus('loading');
       if (window.Hls && Hls.isSupported()) {
-        const hls = new Hls({ lowLatencyMode: true });
+        const hls = new Hls({ lowLatencyMode: true, manifestLoadingTimeOut: 9000, fragLoadingTimeOut: 9000 });
         hls.loadSource(url);
         hls.attachMedia(videoEl);
-        hls.on(Hls.Events.MANIFEST_PARSED, () => { videoEl.play().catch(() => {}); });
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          if (onStatus) onStatus('live');
+          videoEl.play().catch(() => {});
+        });
+        hls.on(Hls.Events.ERROR, (ev, data) => {
+          if (data && data.fatal) {
+            if (onStatus) onStatus('offline');
+          }
+        });
         videoEl._hls = hls;
       } else if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
         videoEl.src = url;
-        videoEl.play().catch(() => {});
+        videoEl.onloadedmetadata = () => { if (onStatus) onStatus('live'); videoEl.play().catch(() => {}); };
+        videoEl.onerror = () => { if (onStatus) onStatus('offline'); };
+      } else {
+        if (onStatus) onStatus('offline');
       }
     }
   </script>

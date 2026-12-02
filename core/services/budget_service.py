@@ -1,33 +1,59 @@
-"""Shared Daily/Monthly/Yearly hybrid budget calculations."""
+"""Shared Daily/Monthly/Yearly hybrid budget + Recurring Bills + Pie Chart calculations."""
 from __future__ import annotations
 
 import calendar
 from decimal import Decimal
 from typing import Any
 
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 
-from core.models import BudgetCategory, SinkingFund, Transaction, WorkItem
+from core.models import (
+    BudgetCategory,
+    RecurringBill,
+    SCOPE_HOUSEHOLD,
+    SCOPE_PERSONAL,
+    SinkingFund,
+    Transaction,
+    WorkItem,
+)
 
 
-def compute_budget_overview(household, period: str = "M") -> dict[str, Any]:
-    """Compute Daily, Monthly, or Yearly category caps, actual spend, pacing, and upcoming task costs."""
+def apply_scope_filter(qs, scope: str, user):
+    """Filter a household-owned queryset by `all` (household + my personal), `household`, or `personal`."""
+    scope = (scope or "all").lower()
+    if scope == SCOPE_HOUSEHOLD:
+        return qs.filter(scope=SCOPE_HOUSEHOLD)
+    if scope == SCOPE_PERSONAL:
+        if user and getattr(user, "is_authenticated", False):
+            return qs.filter(scope=SCOPE_PERSONAL, owner=user)
+        return qs.none()
+    # "all": shared household items + current user's own personal items
+    if user and getattr(user, "is_authenticated", False):
+        return qs.filter(Q(scope=SCOPE_HOUSEHOLD) | Q(scope=SCOPE_PERSONAL, owner=user))
+    return qs.filter(scope=SCOPE_HOUSEHOLD)
+
+
+def compute_budget_overview(household, period: str = "M", scope: str = "all", user=None) -> dict[str, Any]:
+    """Compute Daily, Monthly, or Yearly budgets combining Fixed Bills, Flexible Bills, and One-Time Expenses."""
     period = (period or "M").upper()
     if period not in ("D", "M", "Y"):
         period = "M"
+    scope = (scope or "all").lower()
+    if scope not in ("all", SCOPE_HOUSEHOLD, SCOPE_PERSONAL):
+        scope = "all"
 
     today = timezone.localdate()
     days_in_month = calendar.monthrange(today.year, today.month)[1]
 
     if period == "D":
-        tx_qs = Transaction.objects.filter(household=household, date=today)
+        tx_base = Transaction.objects.filter(household=household, date=today)
         scale = Decimal("1") / Decimal(str(days_in_month))
         period_label = today.strftime("%b %d, %Y")
         period_elapsed_pct = 100
         due_end = today
     elif period == "Y":
-        tx_qs = Transaction.objects.filter(household=household, date__year=today.year)
+        tx_base = Transaction.objects.filter(household=household, date__year=today.year)
         scale = Decimal("12")
         period_label = f"{today.year} Full Year"
         day_of_year = today.timetuple().tm_yday
@@ -35,30 +61,87 @@ def compute_budget_overview(household, period: str = "M") -> dict[str, Any]:
         period_elapsed_pct = int((day_of_year / days_in_year) * 100)
         due_end = today.replace(month=12, day=31)
     else:
-        tx_qs = Transaction.objects.filter(household=household, date__year=today.year, date__month=today.month)
+        tx_base = Transaction.objects.filter(household=household, date__year=today.year, date__month=today.month)
         scale = Decimal("1")
         period_label = today.strftime("%B %Y")
         period_elapsed_pct = int((today.day / days_in_month) * 100)
         due_end = today.replace(day=days_in_month)
 
-    categories = list(BudgetCategory.objects.filter(household=household).order_by("sort_order", "name"))
-    tx_sums = {
-        row["category_id"]: row["total"] or Decimal("0.00")
-        for row in tx_qs.values("category_id").annotate(total=Sum("amount"))
-    }
+    tx_qs = apply_scope_filter(tx_base, scope, user)
+    bills_qs = apply_scope_filter(
+        RecurringBill.objects.filter(household=household, is_active=True).select_related("category"),
+        scope,
+        user,
+    )
 
+    fixed_bills = []
+    flexible_bills = []
+    fixed_total = Decimal("0.00")
+    flexible_total = Decimal("0.00")
+    bills_by_cat: dict[int | None, list[dict[str, Any]]] = {}
+    bill_sum_by_cat: dict[int | None, Decimal] = {}
+
+    for b in bills_qs:
+        scaled_amt = (b.amount * scale).quantize(Decimal("0.01"))
+        row = {
+            "id": b.id,
+            "name": b.name,
+            "bill_type": b.bill_type,
+            "amount": b.amount,
+            "scaled_amount": scaled_amt,
+            "due_day": b.due_day,
+            "category_id": b.category_id,
+            "category_name": b.category.name if b.category else "Uncategorized",
+            "scope": b.scope,
+            "notes": b.notes,
+        }
+        if b.bill_type == RecurringBill.BILL_FIXED:
+            fixed_bills.append(row)
+            fixed_total += scaled_amt
+        else:
+            flexible_bills.append(row)
+            flexible_total += scaled_amt
+        bills_by_cat.setdefault(b.category_id, []).append(row)
+        bill_sum_by_cat[b.category_id] = bill_sum_by_cat.get(b.category_id, Decimal("0.00")) + scaled_amt
+
+    fixed_total = fixed_total.quantize(Decimal("0.01"))
+    flexible_total = flexible_total.quantize(Decimal("0.01"))
+
+    period_txs = list(tx_qs.select_related("category", "work_item"))
+    tx_sums: dict[int | None, Decimal] = {}
+    txs_by_cat: dict[int | None, list[dict[str, Any]]] = {}
+    one_time_total = Decimal("0.00")
+    for tx in period_txs:
+        one_time_total += tx.amount
+        tx_sums[tx.category_id] = tx_sums.get(tx.category_id, Decimal("0.00")) + tx.amount
+        txs_by_cat.setdefault(tx.category_id, []).append(
+            {
+                "id": tx.id,
+                "name": tx.merchant,
+                "amount": float(tx.amount),
+                "date": tx.date.strftime("%b %d"),
+                "source": tx.get_source_display(),
+            }
+        )
+    one_time_total = one_time_total.quantize(Decimal("0.01"))
+
+    categories = list(BudgetCategory.objects.filter(household=household).order_by("sort_order", "name"))
     cat_rows = []
     total_cap = Decimal("0.00")
-    total_spent = Decimal("0.00")
     for cat in categories:
-        if period == "Y" and cat.annual_cap is not None:
-            cap = cat.annual_cap
-        else:
-            cap = (cat.monthly_cap * scale).quantize(Decimal("0.01"))
-        spent = (tx_sums.get(cat.id) or Decimal("0.00")).quantize(Decimal("0.01"))
+        cap = cat.annual_cap if (period == "Y" and cat.annual_cap is not None) else (cat.monthly_cap * scale).quantize(Decimal("0.01"))
+        cat_one_time = (tx_sums.get(cat.id) or Decimal("0.00")).quantize(Decimal("0.01"))
+        cat_bills_sum = (bill_sum_by_cat.get(cat.id) or Decimal("0.00")).quantize(Decimal("0.01"))
+        spent = (cat_one_time + cat_bills_sum).quantize(Decimal("0.01"))
         pct = int((spent / cap) * 100) if cap > 0 else 0
         total_cap += cap
-        total_spent += spent
+        cat_items = [
+            {"label": f"{b['name']} ({'Fixed' if b['bill_type'] == 'fixed' else 'Flex'})", "amount": float(b["scaled_amount"])}
+            for b in bills_by_cat.get(cat.id, [])
+        ] + [
+            {"label": f"{tx['name']} ({tx['date']})", "amount": tx["amount"]}
+            for tx in txs_by_cat.get(cat.id, [])[:10]
+        ]
         cat_rows.append(
             {
                 "id": cat.id,
@@ -67,47 +150,119 @@ def compute_budget_overview(household, period: str = "M") -> dict[str, Any]:
                 "mealie_linked": cat.mealie_linked,
                 "cap": cap,
                 "spent": spent,
+                "bills_spent": cat_bills_sum,
+                "one_time_spent": cat_one_time,
                 "remaining": (cap - spent).quantize(Decimal("0.01")),
                 "pct": pct,
                 "over": spent > cap,
+                "items": cat_items,
             }
         )
 
-    uncategorized = tx_sums.get(None) or Decimal("0.00")
-    total_spent = (total_spent + uncategorized).quantize(Decimal("0.01"))
+    total_spent = (fixed_total + flexible_total + one_time_total).quantize(Decimal("0.01"))
     income_scaled = (household.monthly_income * scale).quantize(Decimal("0.01"))
+    remaining_spending_cash = max(Decimal("0.00"), (income_scaled - total_spent).quantize(Decimal("0.01")))
     safe_to_spend = max(Decimal("0.00"), (total_cap - total_spent).quantize(Decimal("0.01")))
     pct_spent = int((total_spent / total_cap) * 100) if total_cap > 0 else 0
 
-    upcoming_tasks_cost = (
+    upcoming_tasks_qs = apply_scope_filter(
         WorkItem.objects.filter(
             household=household,
             completed_at__isnull=True,
             estimated_cost__isnull=False,
             due_date__lte=due_end,
-        )
-        .exclude(status=WorkItem.STATUS_DONE)
-        .aggregate(total=Sum("estimated_cost"))["total"]
-        or Decimal("0.00")
-    ).quantize(Decimal("0.01"))
-
-    sinking_funds = list(SinkingFund.objects.filter(household=household).select_related("linked_work_item"))
-    recent_transactions = list(
-        Transaction.objects.filter(household=household).select_related("category", "work_item")[:25]
+        ).exclude(status=WorkItem.STATUS_DONE),
+        scope,
+        user,
     )
+    upcoming_tasks_cost = (upcoming_tasks_qs.aggregate(total=Sum("estimated_cost"))["total"] or Decimal("0.00")).quantize(Decimal("0.01"))
+
+    sinking_funds = list(
+        apply_scope_filter(
+            SinkingFund.objects.filter(household=household).select_related("linked_work_item"),
+            scope,
+            user,
+        )
+    )
+    recent_transactions = list(
+        apply_scope_filter(Transaction.objects.filter(household=household), scope, user)
+        .select_related("category", "work_item")[:200]
+    )
+
+    # Interactive Pie Chart datasets
+    overview_slices = [
+        {
+            "key": "fixed",
+            "label": "Fixed Bills",
+            "value": float(fixed_total),
+            "color": "#6366F1",
+            "items": [{"label": b["name"], "amount": float(b["scaled_amount"])} for b in fixed_bills],
+        },
+        {
+            "key": "flexible",
+            "label": "Flexible Bills",
+            "value": float(flexible_total),
+            "color": "#F59E0B",
+            "items": [{"label": b["name"], "amount": float(b["scaled_amount"])} for b in flexible_bills],
+        },
+        {
+            "key": "onetime",
+            "label": "One-Time / Ledger",
+            "value": float(one_time_total),
+            "color": "#38BDF8",
+            "items": [{"label": f"{tx.merchant} ({tx.date.strftime('%b %d')})", "amount": float(tx.amount)} for tx in period_txs[:15]],
+        },
+        {
+            "key": "remaining",
+            "label": "Remaining Spending Cash",
+            "value": float(remaining_spending_cash),
+            "color": "#10B981",
+            "items": [{"label": "Available after fixed, flexible & ledger expenses", "amount": float(remaining_spending_cash)}],
+        },
+    ]
+
+    bills_slices = [
+        s for s in overview_slices[:2] if s["value"] > 0
+    ]
+    category_slices = [
+        {
+            "key": f"cat-{c['id']}",
+            "label": c["name"],
+            "value": float(c["spent"]),
+            "color": c["color"],
+            "items": c["items"],
+        }
+        for c in cat_rows
+        if c["spent"] > 0
+    ]
+
+    pie_charts = {
+        "overview": [s for s in overview_slices if s["value"] > 0],
+        "bills": bills_slices,
+        "categories": category_slices,
+    }
 
     return {
         "period": period,
+        "scope": scope,
         "period_label": period_label,
         "period_elapsed_pct": period_elapsed_pct,
         "income": income_scaled,
         "total_cap": total_cap.quantize(Decimal("0.01")),
+        "fixed_total": fixed_total,
+        "flexible_total": flexible_total,
+        "bills_total": (fixed_total + flexible_total).quantize(Decimal("0.01")),
+        "one_time_total": one_time_total,
         "total_spent": total_spent,
+        "remaining_spending_cash": remaining_spending_cash,
         "safe_to_spend": safe_to_spend,
         "pct_spent": pct_spent,
         "on_track": pct_spent <= max(period_elapsed_pct + 10, 85),
         "upcoming_tasks_cost": upcoming_tasks_cost,
+        "fixed_bills": fixed_bills,
+        "flexible_bills": flexible_bills,
         "categories": cat_rows,
         "sinking_funds": sinking_funds,
         "recent_transactions": recent_transactions,
+        "pie_charts": pie_charts,
     }

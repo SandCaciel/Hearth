@@ -1,48 +1,61 @@
 {% extends "base.html" %}
 {% block title %}Budget{% endblock %}
 {% block content %}
-<div class="space-y-4" x-data="{ showExpense: false, showCat: false, showFund: false, showIncome: false, editCat: null }">
+{{ budget.pie_charts|json_script:"hearth-pie-data" }}
 
-  <!-- Sub-tabs + Period Toggle -->
-  <div class="flex flex-wrap items-center justify-between gap-2">
-    <div class="grid grid-cols-4 rounded-xl p-1 h-card text-xs font-medium flex-1 max-w-md">
-      <a href="?tab=overview&period={{ budget.period }}" class="py-1.5 rounded-lg text-center" style="{% if sub_tab == 'overview' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">Overview</a>
-      <a href="?tab=categories&period={{ budget.period }}" class="py-1.5 rounded-lg text-center" style="{% if sub_tab == 'categories' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">Categories</a>
-      <a href="?tab=ledger&period={{ budget.period }}" class="py-1.5 rounded-lg text-center" style="{% if sub_tab == 'ledger' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">Ledger</a>
-      <a href="?tab=funds&period={{ budget.period }}" class="py-1.5 rounded-lg text-center" style="{% if sub_tab == 'funds' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">Funds</a>
+<div class="space-y-4" x-data="budgetApp()">
+
+  <!-- Sub-tabs (scrollable on mobile) + Period & Action Controls -->
+  <div class="space-y-2.5">
+    <div class="flex overflow-x-auto no-scrollbar rounded-xl p-1 h-card text-xs font-medium gap-1">
+      <a href="?tab=overview&period={{ budget.period }}&scope={{ scope }}" class="flex-1 min-w-[72px] py-1.5 px-2.5 rounded-lg text-center whitespace-nowrap" style="{% if sub_tab == 'overview' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">Overview</a>
+      <a href="?tab=bills&period={{ budget.period }}&scope={{ scope }}" class="flex-1 min-w-[64px] py-1.5 px-2.5 rounded-lg text-center whitespace-nowrap" style="{% if sub_tab == 'bills' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">Bills</a>
+      <a href="?tab=categories&period={{ budget.period }}&scope={{ scope }}" class="flex-1 min-w-[82px] py-1.5 px-2.5 rounded-lg text-center whitespace-nowrap" style="{% if sub_tab == 'categories' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">Categories</a>
+      <a href="?tab=ledger&period={{ budget.period }}&scope={{ scope }}" class="flex-1 min-w-[68px] py-1.5 px-2.5 rounded-lg text-center whitespace-nowrap" style="{% if sub_tab == 'ledger' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">Ledger</a>
+      <a href="?tab=funds&period={{ budget.period }}&scope={{ scope }}" class="flex-1 min-w-[64px] py-1.5 px-2.5 rounded-lg text-center whitespace-nowrap" style="{% if sub_tab == 'funds' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">Funds</a>
     </div>
 
-    <div class="flex items-center gap-2">
-      <div class="inline-flex rounded-lg p-0.5 h-card text-xs font-medium">
-        {% for p in "DMY" %}
-        <a href="?tab={{ sub_tab }}&period={{ p }}" class="px-2.5 py-1 rounded-md" style="{% if budget.period == p %}background:var(--h-text);color:var(--h-bg);{% else %}color:var(--h-muted);{% endif %}">{{ p }}</a>
-        {% endfor %}
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-1.5 text-xs">
+        <a href="?tab={{ sub_tab }}&period={{ budget.period }}&scope=all" class="px-2.5 py-1 rounded-full border h-border" style="{% if scope == 'all' %}background:var(--h-text);color:var(--h-bg);{% else %}background:var(--h-card);color:var(--h-muted);{% endif %}">All</a>
+        <a href="?tab={{ sub_tab }}&period={{ budget.period }}&scope=household" class="px-2.5 py-1 rounded-full border h-border" style="{% if scope == 'household' %}background:var(--h-text);color:var(--h-bg);{% else %}background:var(--h-card);color:var(--h-muted);{% endif %}">Household</a>
+        <a href="?tab={{ sub_tab }}&period={{ budget.period }}&scope=personal" class="px-2.5 py-1 rounded-full border h-border" style="{% if scope == 'personal' %}background:var(--h-text);color:var(--h-bg);{% else %}background:var(--h-card);color:var(--h-muted);{% endif %}">Personal</a>
       </div>
-      <button @click="showIncome = true" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold h-card">Set Income</button>
-      <button @click="showExpense = true" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold" style="background:var(--h-amber);color:#111827;">+ Expense</button>
+
+      <div class="flex items-center gap-2 flex-wrap">
+        <div class="inline-flex rounded-lg p-0.5 h-card text-xs font-medium">
+          {% for p in "DMY" %}
+          <a href="?tab={{ sub_tab }}&period={{ p }}&scope={{ scope }}" class="px-2.5 py-1 rounded-md" style="{% if budget.period == p %}background:var(--h-text);color:var(--h-bg);{% else %}color:var(--h-muted);{% endif %}">{{ p }}</a>
+          {% endfor %}
+        </div>
+        <button @click="showIncome = true" type="button" class="px-2.5 py-1.5 rounded-xl text-xs font-semibold h-card">Set Income</button>
+        <button @click="showBill = true" type="button" class="px-2.5 py-1.5 rounded-xl text-xs font-semibold h-card">+ Bill</button>
+        <button @click="showExpense = true" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold" style="background:var(--h-amber);color:#111827;">+ Expense</button>
+      </div>
     </div>
   </div>
 
   {% if active_household.monthly_income == 0 %}
   <div class="h-card rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs" style="border-color:var(--h-amber);">
-    <span>Set your household monthly income &amp; category spending limits to personalize your budget.</span>
+    <span>Set your monthly income and recurring fixed/flexible bills to see your Remaining Spending Cash.</span>
     <button @click="showIncome = true" type="button" class="px-3 py-1.5 rounded-lg font-semibold" style="background:var(--h-amber);color:#111827;">Set Monthly Income</button>
   </div>
   {% endif %}
 
   {% if sub_tab == 'overview' %}
+    <!-- Hero Summary Card -->
     <section class="h-card rounded-2xl p-4 space-y-3">
-      <div class="flex items-start justify-between">
+      <div class="flex items-start justify-between gap-2">
         <div>
-          <div class="text-xs h-muted">Remaining Budget Cap ({{ budget.period_label }})</div>
-          <div class="text-2xl font-bold tabular-nums mt-0.5">${{ budget.safe_to_spend }}</div>
+          <div class="text-xs h-muted">Remaining Spending Cash ({{ budget.period_label }})</div>
+          <div class="text-2xl font-bold tabular-nums mt-0.5" style="color:var(--h-emerald);">${{ budget.remaining_spending_cash }}</div>
         </div>
         <span class="text-xs px-2.5 py-1 rounded-full font-medium tabular-nums"
           style="background:{% if budget.on_track %}var(--h-emerald-soft){% else %}var(--h-coral-soft){% endif %};color:{% if budget.on_track %}var(--h-emerald){% else %}var(--h-coral){% endif %};">
-          {% if budget.on_track %}On Track{% else %}Over Pace{% endif %} · {{ budget.pct_spent }}%
+          {% if budget.on_track %}On Track{% else %}Watch Pace{% endif %} · {{ budget.pct_spent }}% of caps
         </span>
       </div>
-      <div class="grid grid-cols-3 gap-2 pt-2 border-t h-border text-xs">
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t h-border text-xs">
         <div>
           <div class="h-muted flex items-center gap-1.5">
             <span>Income</span>
@@ -50,28 +63,105 @@
           </div>
           <div class="font-semibold tabular-nums mt-0.5">${{ budget.income }}</div>
         </div>
-        <div><div class="h-muted">Spent</div><div class="font-semibold tabular-nums mt-0.5">${{ budget.total_spent }}</div></div>
-        <div><div class="h-muted">Due Tasks</div><div class="font-semibold tabular-nums mt-0.5" style="color:var(--h-amber);">${{ budget.upcoming_tasks_cost }}</div></div>
-      </div>
-      <div>
-        <div class="flex justify-between text-xs h-muted mb-1">
-          <span>Period Pacing</span>
-          <span class="tabular-nums">{{ budget.period_elapsed_pct }}% elapsed</span>
+        <div>
+          <div class="h-muted">Fixed Bills</div>
+          <div class="font-semibold tabular-nums mt-0.5" style="color:#818CF8;">${{ budget.fixed_total }}</div>
         </div>
-        <div class="relative h-2 rounded-full overflow-hidden" style="background:var(--h-card-alt);">
-          <div class="h-full rounded-full" style="width:{% if budget.pct_spent > 100 %}100{% else %}{{ budget.pct_spent }}{% endif %}%;background:{% if budget.on_track %}var(--h-emerald){% else %}var(--h-coral){% endif %};"></div>
-          <div class="absolute top-0 bottom-0 w-0.5" style="left:{{ budget.period_elapsed_pct }}%;background:var(--h-amber);"></div>
+        <div>
+          <div class="h-muted">Flexible Bills</div>
+          <div class="font-semibold tabular-nums mt-0.5" style="color:var(--h-amber);">${{ budget.flexible_total }}</div>
+        </div>
+        <div>
+          <div class="h-muted">One-Time / Ledger</div>
+          <div class="font-semibold tabular-nums mt-0.5" style="color:var(--h-sky);">${{ budget.one_time_total }}</div>
         </div>
       </div>
     </section>
 
+    <!-- Interactive Pie Chart & Hover/Tap Breakdown -->
+    <section class="h-card rounded-2xl p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <span class="text-xs font-semibold uppercase tracking-wider h-muted">Expense &amp; Cash Breakdown</span>
+          <div class="text-xs h-muted">Hover or tap any slice to inspect bills &amp; expenses</div>
+        </div>
+        <div class="inline-flex rounded-lg p-0.5 h-card-alt text-xs">
+          <button type="button" @click="chartMode = 'overview'; selectedSlice = null" class="px-2.5 py-1 rounded-md font-medium" :style="chartMode === 'overview' ? 'background:var(--h-amber-soft);color:var(--h-amber);' : 'color:var(--h-muted);'">All Money</button>
+          <button type="button" @click="chartMode = 'bills'; selectedSlice = null" class="px-2.5 py-1 rounded-md font-medium" :style="chartMode === 'bills' ? 'background:var(--h-amber-soft);color:var(--h-amber);' : 'color:var(--h-muted);'">Bills</button>
+          <button type="button" @click="chartMode = 'categories'; selectedSlice = null" class="px-2.5 py-1 rounded-md font-medium" :style="chartMode === 'categories' ? 'background:var(--h-amber-soft);color:var(--h-amber);' : 'color:var(--h-muted);'">Categories</button>
+        </div>
+      </div>
+
+      <template x-if="activeSlices().length > 0">
+        <div class="grid md:grid-cols-2 gap-4 items-center">
+          <!-- SVG Donut Chart -->
+          <div class="flex flex-col items-center justify-center">
+            <svg viewBox="0 0 220 220" class="w-48 h-48">
+              <template x-for="seg in pieSegments()" :key="seg.key">
+                <path :d="seg.d" :fill="seg.color"
+                  class="cursor-pointer transition-opacity duration-150"
+                  :opacity="activeSlice() && activeSlice().key !== seg.key ? 0.45 : 1"
+                  @mouseenter="selectedSlice = seg"
+                  @click="selectedSlice = seg" />
+              </template>
+              <circle cx="110" cy="110" r="54" fill="var(--h-card)" />
+              <text x="110" y="105" text-anchor="middle" fill="var(--h-muted)" font-size="11" x-text="activeSlice() ? activeSlice().label.slice(0, 18) : 'Total'"></text>
+              <text x="110" y="125" text-anchor="middle" fill="var(--h-text)" font-size="16" font-weight="700" x-text="'$' + (activeSlice() ? activeSlice().value.toFixed(2) : totalPieValue().toFixed(2))"></text>
+            </svg>
+          </div>
+
+          <!-- Legend + Hover/Tap Detail List -->
+          <div class="space-y-3">
+            <div class="space-y-1.5">
+              <template x-for="seg in pieSegments()" :key="seg.key">
+                <button type="button"
+                  @mouseenter="selectedSlice = seg"
+                  @click="selectedSlice = seg"
+                  class="w-full px-3 py-1.5 rounded-xl flex items-center justify-between text-xs transition"
+                  :style="activeSlice() && activeSlice().key === seg.key ? 'background:var(--h-card-alt);border:1px solid var(--h-amber);' : 'background:var(--h-card-alt);border:1px solid transparent;'">
+                  <span class="flex items-center gap-2 truncate">
+                    <span class="w-2.5 h-2.5 rounded-full flex-shrink-0" :style="'background:' + seg.color"></span>
+                    <span class="font-medium truncate" x-text="seg.label"></span>
+                  </span>
+                  <span class="tabular-nums font-semibold" x-text="'$' + seg.value.toFixed(2) + ' (' + seg.pct + '%)'"></span>
+                </button>
+              </template>
+            </div>
+
+            <!-- Breakdown Items inside Selected Slice -->
+            <template x-if="activeSlice()">
+              <div class="h-card-alt rounded-xl p-3 space-y-1.5 text-xs">
+                <div class="font-semibold flex items-center justify-between">
+                  <span x-text="activeSlice().label + ' Items'"></span>
+                  <span class="tabular-nums" x-text="'$' + activeSlice().value.toFixed(2)"></span>
+                </div>
+                <div class="max-h-32 overflow-y-auto space-y-1">
+                  <template x-for="(it, idx) in activeSlice().items" :key="idx">
+                    <div class="flex justify-between h-muted">
+                      <span class="truncate pr-2" x-text="it.label"></span>
+                      <span class="tabular-nums flex-shrink-0" x-text="'$' + Number(it.amount).toFixed(2)"></span>
+                    </div>
+                  </template>
+                  <template x-if="!activeSlice().items || activeSlice().items.length === 0">
+                    <div class="h-muted">No individual items in this slice yet.</div>
+                  </template>
+                </div>
+              </div>
+            </template>
+          </div>
+        </div>
+      </template>
+
+      <template x-if="activeSlices().length === 0">
+        <p class="text-xs h-muted py-4 text-center">Add your monthly income, recurring bills, or expenses to render the pie chart.</p>
+      </template>
+    </section>
+
+    <!-- Category Progress Summary -->
     <section class="h-card rounded-2xl p-4 space-y-3">
       <div class="flex items-center justify-between">
-        <span class="text-xs font-semibold uppercase tracking-wider h-muted">Category Caps</span>
-        <div class="flex items-center gap-3 text-xs">
-          <a href="?tab=categories&period={{ budget.period }}" class="h-muted hover:underline">Edit Caps</a>
-          <button @click="showCat = true" type="button" class="font-medium" style="color:var(--h-amber);">+ Category</button>
-        </div>
+        <span class="text-xs font-semibold uppercase tracking-wider h-muted">Category Caps (Bills + One-Time)</span>
+        <a href="?tab=categories&period={{ budget.period }}&scope={{ scope }}" class="text-xs font-medium" style="color:var(--h-amber);">Manage →</a>
       </div>
       <div class="space-y-3">
         {% for c in budget.categories %}
@@ -94,27 +184,98 @@
       </div>
     </section>
 
+  {% elif sub_tab == 'bills' %}
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <span class="text-xs h-muted">Separate unchanging fixed bills from monthly variable/flexible bills</span>
+      <button @click="showBill = true" type="button" class="text-xs px-3 py-1.5 rounded-xl font-semibold" style="background:var(--h-amber);color:#111827;">+ Add Recurring Bill</button>
+    </div>
+
+    <div class="grid md:grid-cols-2 gap-4">
+      <!-- Fixed Monthly Bills -->
+      <section class="h-card rounded-2xl p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <div>
+            <div class="text-sm font-semibold">Fixed Monthly Bills</div>
+            <div class="text-xs h-muted">Unchanging amounts (Rent, Car Payment, Insurance)</div>
+          </div>
+          <span class="text-sm font-bold tabular-nums" style="color:#818CF8;">${{ budget.fixed_total }}</span>
+        </div>
+        <div class="divide-y h-border">
+          {% for b in budget.fixed_bills %}
+          <div class="py-2.5 flex items-center justify-between gap-2 text-xs">
+            <div class="min-w-0">
+              <div class="font-medium text-sm truncate">{{ b.name }}</div>
+              <div class="h-muted">{{ b.category_name }}{% if b.due_day %} · Day {{ b.due_day }}{% endif %} · {{ b.scope|title }}</div>
+            </div>
+            <div class="flex items-center gap-2 flex-shrink-0">
+              <span class="font-semibold tabular-nums text-sm">${{ b.scaled_amount }}</span>
+              <button type="button" @click="editBill = { id: {{ b.id }}, name: '{{ b.name|escapejs }}', amount: '{{ b.amount }}', type: '{{ b.bill_type }}', dueDay: '{{ b.due_day|default:'' }}', catId: '{{ b.category_id|default:'' }}', scope: '{{ b.scope }}' }" class="px-2 py-1 rounded h-card-alt" style="color:var(--h-amber);">Edit</button>
+              <form method="post" action="{% url 'bill_delete' b.id %}" onsubmit="return confirm('Delete bill {{ b.name|escapejs }}?')">
+                {% csrf_token %}
+                <button type="submit" class="px-1.5 py-1 h-muted hover:text-rose-400">✕</button>
+              </form>
+            </div>
+          </div>
+          {% empty %}
+          <p class="text-xs h-muted py-3">No fixed bills yet. Add rent, car payment, internet, or subscriptions.</p>
+          {% endfor %}
+        </div>
+      </section>
+
+      <!-- Flexible Monthly Bills -->
+      <section class="h-card rounded-2xl p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <div>
+            <div class="text-sm font-semibold">Flexible Monthly Bills</div>
+            <div class="text-xs h-muted">Variable bills updated monthly (Electric, Water, Gas)</div>
+          </div>
+          <span class="text-sm font-bold tabular-nums" style="color:var(--h-amber);">${{ budget.flexible_total }}</span>
+        </div>
+        <div class="divide-y h-border">
+          {% for b in budget.flexible_bills %}
+          <div class="py-2.5 flex items-center justify-between gap-2 text-xs">
+            <div class="min-w-0">
+              <div class="font-medium text-sm truncate">{{ b.name }}</div>
+              <div class="h-muted">{{ b.category_name }}{% if b.due_day %} · Day {{ b.due_day }}{% endif %} · {{ b.scope|title }}</div>
+            </div>
+            <div class="flex items-center gap-2 flex-shrink-0">
+              <span class="font-semibold tabular-nums text-sm">${{ b.scaled_amount }}</span>
+              <button type="button" @click="editBill = { id: {{ b.id }}, name: '{{ b.name|escapejs }}', amount: '{{ b.amount }}', type: '{{ b.bill_type }}', dueDay: '{{ b.due_day|default:'' }}', catId: '{{ b.category_id|default:'' }}', scope: '{{ b.scope }}' }" class="px-2 py-1 rounded h-card-alt" style="color:var(--h-amber);">Edit</button>
+              <form method="post" action="{% url 'bill_delete' b.id %}" onsubmit="return confirm('Delete bill {{ b.name|escapejs }}?')">
+                {% csrf_token %}
+                <button type="submit" class="px-1.5 py-1 h-muted hover:text-rose-400">✕</button>
+              </form>
+            </div>
+          </div>
+          {% empty %}
+          <p class="text-xs h-muted py-3">No flexible bills yet. Add electric, water, gas, or monthly variable utilities.</p>
+          {% endfor %}
+        </div>
+      </section>
+    </div>
+
   {% elif sub_tab == 'categories' %}
     <div class="flex justify-between items-center">
-      <span class="text-xs h-muted">Customize spending caps for {{ active_household.name }}</span>
+      <span class="text-xs h-muted">Tap a category to inspect its recurring bills &amp; one-time expenses</span>
       <button @click="showCat = true" type="button" class="text-xs px-3 py-1.5 rounded-xl h-card font-medium" style="color:var(--h-amber);">+ Add Category</button>
     </div>
     <div class="grid sm:grid-cols-2 gap-3">
       {% for c in budget.categories %}
-      <div class="h-card rounded-2xl p-4 space-y-2.5">
+      <div class="h-card rounded-2xl p-4 space-y-2.5" x-data="{ openItems: false }">
         <div class="flex items-center justify-between text-sm font-semibold">
-          <span class="flex items-center gap-2">
+          <button type="button" @click="openItems = !openItems" class="flex items-center gap-2 text-left">
             <span class="w-2.5 h-2.5 rounded-full" style="background:{{ c.color }};"></span>
-            {{ c.name }}
-          </span>
+            <span>{{ c.name }}</span>
+            <span class="text-xs h-muted">({{ c.items|length }})</span>
+          </button>
           <span class="text-xs tabular-nums" style="color:{% if c.over %}var(--h-coral){% else %}var(--h-emerald){% endif %};">${{ c.remaining }} left</span>
         </div>
         <div class="h-2 rounded-full overflow-hidden" style="background:var(--h-card-alt);">
           <div class="h-full rounded-full" style="width:{% if c.pct > 100 %}100{% else %}{{ c.pct }}{% endif %}%;background:{% if c.over %}var(--h-coral){% else %}{{ c.color }}{% endif %};"></div>
         </div>
         <div class="flex justify-between items-center text-xs h-muted tabular-nums">
-          <span>Spent: ${{ c.spent }} / Cap: ${{ c.cap }}</span>
-          <div class="flex items-center gap-2">
+          <span>Bills: ${{ c.bills_spent }} · Ledger: ${{ c.one_time_spent }} / ${{ c.cap }}</span>
+          <div class="flex items-center gap-1.5">
             <button type="button"
               @click="editCat = { id: {{ c.id }}, name: '{{ c.name|escapejs }}', cap: '{{ c.cap }}', color: '{{ c.color|escapejs }}', mealie: {{ c.mealie_linked|yesno:'true,false' }} }"
               class="px-2 py-0.5 rounded h-card-alt font-medium" style="color:var(--h-amber);">Edit</button>
@@ -124,34 +285,49 @@
             </form>
           </div>
         </div>
+        <div x-show="openItems" x-cloak class="pt-2 border-t h-border space-y-1 text-xs">
+          {% for it in c.items %}
+          <div class="flex justify-between h-muted"><span>{{ it.label }}</span><span class="tabular-nums">${{ it.amount|floatformat:2 }}</span></div>
+          {% empty %}
+          <div class="h-muted">No bills or transactions in this category yet.</div>
+          {% endfor %}
+        </div>
       </div>
       {% endfor %}
     </div>
 
   {% elif sub_tab == 'funds' %}
-    <div class="flex justify-end">
+    <div class="flex justify-between items-center">
+      <span class="text-xs h-muted">Save toward big goals at your chosen monthly pace or custom amount</span>
       <button @click="showFund = true" type="button" class="text-xs px-3 py-1.5 rounded-xl h-card font-medium" style="color:var(--h-amber);">+ New Sinking Fund</button>
     </div>
     <div class="grid sm:grid-cols-2 gap-3">
       {% for sf in budget.sinking_funds %}
-      <div class="h-card rounded-2xl p-4 space-y-2.5">
+      <div class="h-card rounded-2xl p-4 space-y-2.5" x-data="{ showCustom: false }">
         <div class="flex items-start justify-between gap-2">
           <div>
             <div class="text-sm font-semibold">{{ sf.name }}</div>
             <div class="text-xs h-muted tabular-nums">${{ sf.monthly_contribution }}/mo {% if sf.target_date %}· Target {{ sf.target_date|date:"M Y" }}{% endif %}</div>
           </div>
-          <div class="flex items-center gap-1.5">
+          <div class="flex items-center gap-1.5 flex-wrap justify-end">
             <form method="post" action="{% url 'sinking_fund_contribute' sf.id %}">
               {% csrf_token %}
-              <input type="hidden" name="amount" value="50" />
-              <button type="submit" class="text-xs px-2.5 py-1 rounded-lg font-medium" style="background:var(--h-amber-soft);color:var(--h-amber);">+ $50</button>
+              <input type="hidden" name="amount" value="{{ sf.monthly_contribution }}" />
+              <button type="submit" class="text-xs px-2.5 py-1 rounded-lg font-semibold" style="background:var(--h-amber-soft);color:var(--h-amber);">+ ${{ sf.monthly_contribution }}</button>
             </form>
+            <button type="button" @click="showCustom = !showCustom" class="text-xs px-2 py-1 rounded-lg h-card-alt">Custom</button>
+            <button type="button" @click="editFund = { id: {{ sf.id }}, name: '{{ sf.name|escapejs }}', target: '{{ sf.target_amount }}', monthly: '{{ sf.monthly_contribution }}', current: '{{ sf.current_balance }}', targetDate: '{{ sf.target_date|date:'Y-m-d'|default:'' }}' }" class="text-xs px-2 py-1 rounded-lg h-card-alt h-muted">Edit</button>
             <form method="post" action="{% url 'sinking_fund_delete' sf.id %}" onsubmit="return confirm('Delete sinking fund?')">
               {% csrf_token %}
               <button type="submit" class="text-xs px-2 py-1 rounded-lg h-card-alt h-muted hover:text-rose-400">✕</button>
             </form>
           </div>
         </div>
+        <form x-show="showCustom" x-cloak method="post" action="{% url 'sinking_fund_contribute' sf.id %}" class="flex gap-2 text-xs pt-1">
+          {% csrf_token %}
+          <input name="amount" type="number" step="0.01" required placeholder="Amount (e.g., 100 or -25)" class="flex-1 px-2.5 py-1.5 rounded-lg h-card-alt tabular-nums outline-none" />
+          <button type="submit" class="px-3 py-1.5 rounded-lg font-semibold" style="background:var(--h-amber);color:#111827;">Apply</button>
+        </form>
         <div class="h-2 rounded-full overflow-hidden" style="background:var(--h-card-alt);">
           <div class="h-full rounded-full" style="width:{{ sf.percent_funded }}%;background:var(--h-amber);"></div>
         </div>
@@ -161,20 +337,24 @@
         </div>
       </div>
       {% empty %}
-      <p class="text-xs h-muted">No sinking funds yet. Create one for annual goals like New Tires or Holiday Gifts.</p>
+      <p class="text-xs h-muted">No sinking funds yet. Create one for annual goals like New Tires, AR-15, or Holiday Gifts.</p>
       {% endfor %}
     </div>
 
   {% else %}
+    <!-- Ledger (One-Time / Manual / Mealie Expenses) -->
     <div class="h-card rounded-2xl divide-y h-border">
       {% for tx in budget.recent_transactions %}
       <div class="p-3.5 flex items-center justify-between gap-3">
-        <div>
-          <div class="text-sm font-medium">{{ tx.merchant }}</div>
-          <div class="text-xs h-muted">{{ tx.date|date:"M d, Y" }}{% if tx.category %} · {{ tx.category.name }}{% endif %} · {{ tx.get_source_display }}</div>
+        <div class="min-w-0">
+          <div class="text-sm font-medium truncate">{{ tx.merchant }}</div>
+          <div class="text-xs h-muted">{{ tx.date|date:"M d, Y" }}{% if tx.category %} · {{ tx.category.name }}{% endif %} · {{ tx.get_source_display }} · {{ tx.scope|title }}</div>
         </div>
-        <div class="flex items-center gap-2.5">
+        <div class="flex items-center gap-2 flex-shrink-0">
           <div class="text-sm font-semibold tabular-nums">-${{ tx.amount }}</div>
+          <button type="button"
+            @click="editTx = { id: {{ tx.id }}, merchant: '{{ tx.merchant|escapejs }}', amount: '{{ tx.amount }}', date: '{{ tx.date|date:'Y-m-d' }}', catId: '{{ tx.category_id|default:'' }}', scope: '{{ tx.scope }}', notes: '{{ tx.notes|escapejs }}' }"
+            class="text-xs px-2 py-1 rounded h-card-alt" style="color:var(--h-amber);">Edit</button>
           <form method="post" action="{% url 'transaction_delete' tx.id %}" onsubmit="return confirm('Delete this transaction?')">
             {% csrf_token %}
             <button type="submit" class="text-xs h-muted hover:text-rose-400 px-1.5 py-1">✕</button>
@@ -182,7 +362,7 @@
         </div>
       </div>
       {% empty %}
-      <p class="text-xs h-muted p-4">No transactions recorded yet.</p>
+      <p class="text-xs h-muted p-4">No one-time expenses recorded yet.</p>
       {% endfor %}
     </div>
   {% endif %}
@@ -201,28 +381,131 @@
     </div>
   </div>
 
-  <!-- Log Expense Modal -->
+  <!-- Log Expense Modal (with AI Receipt Scanner) -->
   <div x-show="showExpense" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 bg-black/60" x-cloak>
     <div @click.away="showExpense = false" class="w-full max-w-md h-card rounded-2xl p-4 space-y-3 shadow-2xl">
-      <div class="flex items-center justify-between"><h2 class="text-sm font-semibold">Log Expense</h2><button @click="showExpense=false" type="button" class="h-muted">✕</button></div>
+      <div class="flex items-center justify-between"><h2 class="text-sm font-semibold">Log One-Time Expense</h2><button @click="showExpense=false" type="button" class="h-muted">✕</button></div>
+
+      <!-- AI Receipt Scanner -->
+      <div class="h-card-alt rounded-xl p-2.5 flex items-center justify-between gap-2 text-xs">
+        <span class="h-muted" x-text="scanMsg || 'Scan a receipt photo to auto-fill'"></span>
+        <label class="px-2.5 py-1.5 rounded-lg font-semibold cursor-pointer flex-shrink-0" style="background:var(--h-sky-soft);color:var(--h-sky);">
+          <span x-text="scanning ? 'Scanning...' : '📷 Scan Receipt'"></span>
+          <input type="file" accept="image/*" capture="environment" class="hidden" @change="scanReceipt($event)" />
+        </label>
+      </div>
+
       <form method="post" action="{% url 'transaction_create' %}" class="space-y-2.5 text-xs">
         {% csrf_token %}
-        <input name="merchant" type="text" required placeholder="Merchant or description" class="w-full px-3 py-2 rounded-xl h-card-alt text-sm outline-none" />
+        <input x-model="expForm.merchant" name="merchant" type="text" required placeholder="Merchant or description" class="w-full px-3 py-2 rounded-xl h-card-alt text-sm outline-none" />
         <div class="grid grid-cols-2 gap-2">
-          <input name="amount" type="number" step="0.01" required placeholder="Amount ($)" class="w-full px-3 py-2 rounded-xl h-card-alt tabular-nums outline-none" />
-          <input name="date" type="date" value="{{ today_iso }}" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none" />
+          <input x-model="expForm.amount" name="amount" type="number" step="0.01" required placeholder="Amount ($)" class="w-full px-3 py-2 rounded-xl h-card-alt tabular-nums outline-none" />
+          <input x-model="expForm.date" name="date" type="date" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none" />
         </div>
-        <select name="category_id" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none">
-          {% for c in budget.categories %}
-          <option value="{{ c.id }}">{{ c.name }}</option>
-          {% endfor %}
-        </select>
+        <div class="grid grid-cols-2 gap-2">
+          <select x-model="expForm.categoryId" name="category_id" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none">
+            {% for c in budget.categories %}
+            <option value="{{ c.id }}">{{ c.name }}</option>
+            {% endfor %}
+          </select>
+          <select name="scope" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none">
+            <option value="household">Household</option>
+            <option value="personal">Personal (Only Me)</option>
+          </select>
+        </div>
+        <input x-model="expForm.notes" name="notes" type="text" placeholder="Optional notes" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none" />
         <button type="submit" class="w-full py-2.5 rounded-xl font-semibold" style="background:var(--h-amber);color:#111827;">Save Expense</button>
       </form>
     </div>
   </div>
 
-  <!-- Add Category Modal -->
+  <!-- Edit Transaction Modal -->
+  <div x-show="editTx" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 bg-black/60" x-cloak>
+    <div @click.away="editTx = null" class="w-full max-w-md h-card rounded-2xl p-4 space-y-3 shadow-2xl">
+      <div class="flex items-center justify-between"><h2 class="text-sm font-semibold">Edit Ledger Transaction</h2><button @click="editTx=null" type="button" class="h-muted">✕</button></div>
+      <form method="post" :action="`/budget/transaction/${editTx?.id}/edit/`" class="space-y-2.5 text-xs">
+        {% csrf_token %}
+        <input name="merchant" type="text" required :value="editTx?.merchant" class="w-full px-3 py-2 rounded-xl h-card-alt text-sm outline-none" />
+        <div class="grid grid-cols-2 gap-2">
+          <input name="amount" type="number" step="0.01" required :value="editTx?.amount" class="w-full px-3 py-2 rounded-xl h-card-alt tabular-nums outline-none" />
+          <input name="date" type="date" :value="editTx?.date" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none" />
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <select name="category_id" :value="editTx?.catId" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none">
+            {% for c in budget.categories %}
+            <option value="{{ c.id }}">{{ c.name }}</option>
+            {% endfor %}
+          </select>
+          <select name="scope" :value="editTx?.scope" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none">
+            <option value="household">Household</option>
+            <option value="personal">Personal</option>
+          </select>
+        </div>
+        <input name="notes" type="text" :value="editTx?.notes" placeholder="Notes" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none" />
+        <button type="submit" class="w-full py-2.5 rounded-xl font-semibold" style="background:var(--h-amber);color:#111827;">Update Transaction</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Add Recurring Bill Modal -->
+  <div x-show="showBill" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 bg-black/60" x-cloak>
+    <div @click.away="showBill = false" class="w-full max-w-md h-card rounded-2xl p-4 space-y-3 shadow-2xl">
+      <div class="flex items-center justify-between"><h2 class="text-sm font-semibold">Add Recurring Monthly Bill</h2><button @click="showBill=false" type="button" class="h-muted">✕</button></div>
+      <form method="post" action="{% url 'bill_create' %}" class="space-y-2.5 text-xs">
+        {% csrf_token %}
+        <input name="name" type="text" required placeholder="e.g., Rent, Car Payment, Electric" class="w-full px-3 py-2 rounded-xl h-card-alt text-sm outline-none" />
+        <div class="grid grid-cols-2 gap-2">
+          <select name="bill_type" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none">
+            <option value="fixed">Fixed Monthly (Unchanging)</option>
+            <option value="flexible">Flexible Monthly (Variable)</option>
+          </select>
+          <input name="amount" type="number" step="0.01" required placeholder="Monthly ($)" class="w-full px-3 py-2 rounded-xl h-card-alt tabular-nums outline-none" />
+        </div>
+        <div class="grid grid-cols-3 gap-2">
+          <select name="category_id" class="col-span-2 px-3 py-2 rounded-xl h-card-alt outline-none">
+            {% for c in budget.categories %}
+            <option value="{{ c.id }}">{{ c.name }}</option>
+            {% endfor %}
+          </select>
+          <input name="due_day" type="number" min="1" max="31" placeholder="Due Day" class="px-3 py-2 rounded-xl h-card-alt tabular-nums outline-none" />
+        </div>
+        <select name="scope" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none">
+          <option value="household">Household</option>
+          <option value="personal">Personal (Only Me)</option>
+        </select>
+        <button type="submit" class="w-full py-2.5 rounded-xl font-semibold" style="background:var(--h-amber);color:#111827;">Save Recurring Bill</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Edit Recurring Bill Modal -->
+  <div x-show="editBill" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 bg-black/60" x-cloak>
+    <div @click.away="editBill = null" class="w-full max-w-md h-card rounded-2xl p-4 space-y-3 shadow-2xl">
+      <div class="flex items-center justify-between"><h2 class="text-sm font-semibold">Edit Recurring Bill</h2><button @click="editBill=null" type="button" class="h-muted">✕</button></div>
+      <form method="post" :action="`/budget/bill/${editBill?.id}/edit/`" class="space-y-2.5 text-xs">
+        {% csrf_token %}
+        <input name="name" type="text" required :value="editBill?.name" class="w-full px-3 py-2 rounded-xl h-card-alt text-sm outline-none" />
+        <div class="grid grid-cols-2 gap-2">
+          <select name="bill_type" :value="editBill?.type" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none">
+            <option value="fixed">Fixed Monthly</option>
+            <option value="flexible">Flexible Monthly</option>
+          </select>
+          <input name="amount" type="number" step="0.01" required :value="editBill?.amount" class="w-full px-3 py-2 rounded-xl h-card-alt tabular-nums outline-none" />
+        </div>
+        <div class="grid grid-cols-3 gap-2">
+          <select name="category_id" :value="editBill?.catId" class="col-span-2 px-3 py-2 rounded-xl h-card-alt outline-none">
+            {% for c in budget.categories %}
+            <option value="{{ c.id }}">{{ c.name }}</option>
+            {% endfor %}
+          </select>
+          <input name="due_day" type="number" min="1" max="31" :value="editBill?.dueDay" placeholder="Day" class="px-3 py-2 rounded-xl h-card-alt tabular-nums outline-none" />
+        </div>
+        <button type="submit" class="w-full py-2.5 rounded-xl font-semibold" style="background:var(--h-amber);color:#111827;">Update Bill</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Add / Edit Category Modals -->
   <div x-show="showCat" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 bg-black/60" x-cloak>
     <div @click.away="showCat = false" class="w-full max-w-md h-card rounded-2xl p-4 space-y-3 shadow-2xl">
       <div class="flex items-center justify-between"><h2 class="text-sm font-semibold">Add Category</h2><button @click="showCat=false" type="button" class="h-muted">✕</button></div>
@@ -242,7 +525,6 @@
     </div>
   </div>
 
-  <!-- Edit Category Modal -->
   <div x-show="editCat" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 bg-black/60" x-cloak>
     <div @click.away="editCat = null" class="w-full max-w-md h-card rounded-2xl p-4 space-y-3 shadow-2xl">
       <div class="flex items-center justify-between"><h2 class="text-sm font-semibold">Edit Category</h2><button @click="editCat=null" type="button" class="h-muted">✕</button></div>
@@ -262,22 +544,137 @@
     </div>
   </div>
 
-  <!-- Add Sinking Fund Modal -->
+  <!-- Add / Edit Sinking Fund Modals -->
   <div x-show="showFund" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 bg-black/60" x-cloak>
     <div @click.away="showFund = false" class="w-full max-w-md h-card rounded-2xl p-4 space-y-3 shadow-2xl">
       <div class="flex items-center justify-between"><h2 class="text-sm font-semibold">New Sinking Fund</h2><button @click="showFund=false" type="button" class="h-muted">✕</button></div>
       <form method="post" action="{% url 'sinking_fund_create' %}" class="space-y-2.5 text-xs">
         {% csrf_token %}
-        <input name="name" type="text" required placeholder="Goal name (e.g., New Tires)" class="w-full px-3 py-2 rounded-xl h-card-alt text-sm outline-none" />
+        <input name="name" type="text" required placeholder="Goal name (e.g., New Tires, AR-15)" class="w-full px-3 py-2 rounded-xl h-card-alt text-sm outline-none" />
         <div class="grid grid-cols-2 gap-2">
           <input name="target_amount" type="number" step="0.01" required placeholder="Target ($)" class="w-full px-3 py-2 rounded-xl h-card-alt tabular-nums outline-none" />
-          <input name="monthly_contribution" type="number" step="0.01" value="65" class="w-full px-3 py-2 rounded-xl h-card-alt tabular-nums outline-none" />
+          <input name="monthly_contribution" type="number" step="0.01" value="65" placeholder="Monthly ($)" class="w-full px-3 py-2 rounded-xl h-card-alt tabular-nums outline-none" />
         </div>
-        <input name="target_date" type="date" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none" />
+        <div class="grid grid-cols-2 gap-2">
+          <input name="target_date" type="date" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none" />
+          <select name="scope" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none">
+            <option value="household">Household</option>
+            <option value="personal">Personal</option>
+          </select>
+        </div>
         <button type="submit" class="w-full py-2.5 rounded-xl font-semibold" style="background:var(--h-amber);color:#111827;">Create Fund</button>
       </form>
     </div>
   </div>
 
+  <div x-show="editFund" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 bg-black/60" x-cloak>
+    <div @click.away="editFund = null" class="w-full max-w-md h-card rounded-2xl p-4 space-y-3 shadow-2xl">
+      <div class="flex items-center justify-between"><h2 class="text-sm font-semibold">Edit Sinking Fund</h2><button @click="editFund=null" type="button" class="h-muted">✕</button></div>
+      <form method="post" :action="`/budget/fund/${editFund?.id}/edit/`" class="space-y-2.5 text-xs">
+        {% csrf_token %}
+        <input name="name" type="text" required :value="editFund?.name" class="w-full px-3 py-2 rounded-xl h-card-alt text-sm outline-none" />
+        <div class="grid grid-cols-3 gap-2">
+          <div><label class="h-muted block mb-1">Target ($)</label><input name="target_amount" type="number" step="0.01" :value="editFund?.target" class="w-full px-2.5 py-2 rounded-xl h-card-alt tabular-nums outline-none" /></div>
+          <div><label class="h-muted block mb-1">Monthly ($)</label><input name="monthly_contribution" type="number" step="0.01" :value="editFund?.monthly" class="w-full px-2.5 py-2 rounded-xl h-card-alt tabular-nums outline-none" /></div>
+          <div><label class="h-muted block mb-1">Saved ($)</label><input name="current_balance" type="number" step="0.01" :value="editFund?.current" class="w-full px-2.5 py-2 rounded-xl h-card-alt tabular-nums outline-none" /></div>
+        </div>
+        <input name="target_date" type="date" :value="editFund?.targetDate" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none" />
+        <button type="submit" class="w-full py-2.5 rounded-xl font-semibold" style="background:var(--h-amber);color:#111827;">Update Fund</button>
+      </form>
+    </div>
+  </div>
+
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function budgetApp() {
+  let pieData = { overview: [], bills: [], categories: [] };
+  try {
+    pieData = JSON.parse(document.getElementById('hearth-pie-data').textContent || '{}');
+  } catch (e) {}
+
+  return {
+    showExpense: false, showCat: false, showFund: false, showIncome: false, showBill: false,
+    editCat: null, editBill: null, editTx: null, editFund: null,
+    chartMode: 'overview',
+    selectedSlice: null,
+    pieData,
+    scanning: false,
+    scanMsg: '',
+    expForm: {
+      merchant: '',
+      amount: '',
+      date: '{{ today_iso }}',
+      categoryId: '{% if budget.categories %}{{ budget.categories.0.id }}{% endif %}',
+      notes: ''
+    },
+    activeSlices() {
+      return this.pieData[this.chartMode] || [];
+    },
+    totalPieValue() {
+      return this.activeSlices().reduce((acc, s) => acc + Number(s.value || 0), 0);
+    },
+    activeSlice() {
+      const slices = this.pieSegments();
+      if (this.selectedSlice) {
+        const match = slices.find(s => s.key === this.selectedSlice.key);
+        if (match) return match;
+      }
+      return slices.length ? slices[0] : null;
+    },
+    pieSegments() {
+      const slices = this.activeSlices();
+      const total = slices.reduce((a, b) => a + Number(b.value || 0), 0);
+      if (!total) return [];
+      const cx = 110, cy = 110, r = 90;
+      let startAngle = -Math.PI / 2;
+      return slices.map((s) => {
+        const val = Number(s.value || 0);
+        const frac = val / total;
+        const angle = frac >= 0.999 ? Math.PI * 1.999 : frac * Math.PI * 2;
+        const endAngle = startAngle + angle;
+        const x1 = cx + r * Math.cos(startAngle);
+        const y1 = cy + r * Math.sin(startAngle);
+        const x2 = cx + r * Math.cos(endAngle);
+        const y2 = cy + r * Math.sin(endAngle);
+        const largeArc = angle > Math.PI ? 1 : 0;
+        const d = `M ${cx} ${cy} L ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 ${largeArc} 1 ${x2.toFixed(2)} ${y2.toFixed(2)} Z`;
+        startAngle = endAngle;
+        return { ...s, d, pct: Math.round(frac * 100) };
+      });
+    },
+    async scanReceipt(ev) {
+      const file = ev.target.files && ev.target.files[0];
+      if (!file) return;
+      this.scanning = true;
+      this.scanMsg = 'Analyzing receipt...';
+      const fd = new FormData();
+      fd.append('receipt', file);
+      try {
+        const resp = await fetch('/budget/receipt-scan/', {
+          method: 'POST',
+          headers: { 'X-CSRFToken': '{{ csrf_token }}' },
+          body: fd
+        });
+        const data = await resp.json();
+        if (data.ok) {
+          if (data.merchant) this.expForm.merchant = data.merchant;
+          if (data.amount) this.expForm.amount = data.amount;
+          if (data.date) this.expForm.date = data.date;
+          if (data.notes) this.expForm.notes = data.notes;
+          this.scanMsg = 'Filled from receipt!';
+        } else {
+          this.scanMsg = data.error || 'Could not parse receipt.';
+        }
+      } catch (e) {
+        this.scanMsg = 'Upload error.';
+      } finally {
+        this.scanning = false;
+      }
+    }
+  };
+}
+</script>
 {% endblock %}

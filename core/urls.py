@@ -23,19 +23,26 @@ urlpatterns = [
     path("traffic/", views.traffic_view, name="traffic"),
     path("settings/", views.settings_view, name="settings"),
 
-    # Task & Budget Actions (HTMX / Form POST)
+    # Task Actions
     path("tasks/create/", views.task_create_view, name="task_create"),
     path("tasks/<int:task_id>/complete/", views.task_complete_view, name="task_complete"),
     path("tasks/<int:task_id>/status/", views.task_status_view, name="task_status"),
     path("tasks/<int:task_id>/delete/", views.task_delete_view, name="task_delete"),
 
+    # Budget, Bills, Ledger, Sinking Funds & AI Receipt Scanner
     path("budget/income/", views.update_income_view, name="update_income"),
+    path("budget/bill/create/", views.bill_create_view, name="bill_create"),
+    path("budget/bill/<int:bill_id>/edit/", views.bill_edit_view, name="bill_edit"),
+    path("budget/bill/<int:bill_id>/delete/", views.bill_delete_view, name="bill_delete"),
     path("budget/transaction/create/", views.transaction_create_view, name="transaction_create"),
+    path("budget/transaction/<int:tx_id>/edit/", views.transaction_edit_view, name="transaction_edit"),
     path("budget/transaction/<int:tx_id>/delete/", views.transaction_delete_view, name="transaction_delete"),
+    path("budget/receipt-scan/", views.receipt_scan_view, name="receipt_scan"),
     path("budget/category/create/", views.category_create_view, name="category_create"),
     path("budget/category/<int:cat_id>/edit/", views.category_edit_view, name="category_edit"),
     path("budget/category/<int:cat_id>/delete/", views.category_delete_view, name="category_delete"),
     path("budget/fund/create/", views.sinking_fund_create_view, name="sinking_fund_create"),
+    path("budget/fund/<int:fund_id>/edit/", views.sinking_fund_edit_view, name="sinking_fund_edit"),
     path("budget/fund/<int:fund_id>/contribute/", views.sinking_fund_contribute_view, name="sinking_fund_contribute"),
     path("budget/fund/<int:fund_id>/delete/", views.sinking_fund_delete_view, name="sinking_fund_delete"),
 
@@ -49,15 +56,20 @@ urlpatterns = [
     path("integrations/google-calendar/callback/", views.google_calendar_callback, name="google_calendar_callback"),
     path("integrations/google-calendar/sync/", views.google_calendar_sync_now, name="google_calendar_sync"),
     path("integrations/google-calendar/ics/", views.google_calendar_save_ics, name="google_calendar_save_ics"),
+    path("integrations/google-calendar/share/", views.google_calendar_toggle_share, name="google_calendar_toggle_share"),
     path("integrations/google-calendar/disconnect/", views.google_calendar_disconnect, name="google_calendar_disconnect"),
 
     # Traffic Camera Actions
     path("traffic/toggle/", views.traffic_toggle_view, name="traffic_toggle"),
     path("traffic/refresh/", views.traffic_refresh_view, name="traffic_refresh"),
+    path("traffic/add/", views.traffic_add_camera_view, name="traffic_add_camera"),
+    path("traffic/remove/", views.traffic_remove_camera_view, name="traffic_remove_camera"),
 
-    # Preferences, Push, API Keys
+    # Preferences, Quick Apps, Push, API Keys
     path("preferences/theme/", views.toggle_theme_view, name="toggle_theme"),
     path("preferences/widgets/", views.update_widgets_view, name="update_widgets"),
+    path("preferences/quick-apps/add/", views.quick_app_add_view, name="quick_app_add"),
+    path("preferences/quick-apps/delete/", views.quick_app_delete_view, name="quick_app_delete"),
     path("preferences/mealie/", views.update_mealie_token_view, name="update_mealie_token"),
     path("preferences/notifications/", views.update_notifications_view, name="update_notifications"),
     path("preferences/notifications/test/", views.test_notification_view, name="test_notification"),

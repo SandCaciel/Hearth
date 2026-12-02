@@ -82,25 +82,30 @@
         </section>
 
         {% elif w.id == 'traffic' and active_household.enable_traffic_cameras and traffic_cameras %}
-        <section class="h-card rounded-2xl p-4 space-y-3" x-data="{ activeIdx: 0, cams: [
+        <section class="h-card rounded-2xl p-4 space-y-3" x-data="{ activeIdx: 0, camStatus: 'loading', cams: [
           {% for c in traffic_cameras %}{ id: '{{ c.id|escapejs }}', name: '{{ c.name|escapejs }}', url: '{{ c.stream_url|escapejs }}' }{% if not forloop.last %},{% endif %}{% endfor %}
-        ] }" x-init="$nextTick(() => initHlsVideo($refs.camVideo, cams[0].url))">
+        ] }" x-init="$nextTick(() => initHlsVideo($refs.camVideo, cams[0].url, (st) => camStatus = st))">
           <div class="flex items-center justify-between gap-2">
             <div>
-              <span class="text-xs font-semibold uppercase tracking-wider" style="color:var(--h-sky);">📹 Live I-70 Traffic Cams</span>
-              <div class="text-xs h-muted">Wentzville ↔ Foristell (MoDOT)</div>
+              <span class="text-xs font-semibold uppercase tracking-wider" style="color:var(--h-sky);">📹 Live Traffic Cams</span>
+              <div class="text-xs h-muted">Tap a camera below to switch stream</div>
             </div>
-            <a href="{% url 'traffic' %}" class="text-xs font-medium hover:underline" style="color:var(--h-sky);">All {{ traffic_cameras|length }} Cams →</a>
+            <a href="{% url 'traffic' %}" class="text-xs font-medium hover:underline" style="color:var(--h-sky);">Manage ({{ traffic_cameras|length }}) →</a>
           </div>
           <div class="rounded-xl overflow-hidden bg-black aspect-video relative border h-border">
             <video x-ref="camVideo" controls autoplay muted playsinline class="w-full h-full object-cover"></video>
-            <div class="absolute top-2 left-2 px-2 py-0.5 rounded-full text-xs font-semibold bg-black/70 text-emerald-400">● LIVE</div>
+            <div class="absolute top-2 left-2 px-2 py-0.5 rounded-full text-xs font-semibold bg-black/75"
+              :class="camStatus === 'live' ? 'text-emerald-400' : (camStatus === 'offline' ? 'text-rose-400' : 'text-amber-400')"
+              x-text="camStatus === 'live' ? '● LIVE' : (camStatus === 'offline' ? '● OFFLINE' : '● LOADING')"></div>
           </div>
-          <div class="text-xs font-medium truncate" x-text="cams[activeIdx].name"></div>
+          <div class="flex items-center justify-between gap-2 text-xs">
+            <span class="font-medium truncate" x-text="cams[activeIdx].name"></span>
+            <button type="button" @click="initHlsVideo($refs.camVideo, cams[activeIdx].url, (st) => camStatus = st)" class="px-2 py-0.5 rounded h-card-alt flex-shrink-0">↻ Retry</button>
+          </div>
           <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
             <template x-for="(cam, i) in cams" :key="cam.id">
               <button type="button"
-                @click="activeIdx = i; initHlsVideo($refs.camVideo, cam.url)"
+                @click="activeIdx = i; initHlsVideo($refs.camVideo, cam.url, (st) => camStatus = st)"
                 class="px-2.5 py-1 rounded-lg text-xs whitespace-nowrap border h-border transition"
                 :style="activeIdx === i ? 'background:var(--h-sky-soft);color:var(--h-sky);border-color:var(--h-sky);' : 'background:var(--h-card-alt);'"
                 x-text="cam.name.replace('I-70 ', '')">
@@ -190,9 +195,9 @@
           <div class="flex items-center justify-between">
             <div>
               <span class="text-xs font-semibold uppercase tracking-wider h-muted">Budget Pulse</span>
-              <div class="text-xs h-muted mt-0.5 tabular-nums">{{ budget.period_label }} · <span style="color:{% if budget.on_track %}var(--h-emerald){% else %}var(--h-coral){% endif %};">{% if budget.on_track %}On Track{% else %}Over Pace{% endif %}</span></div>
+              <div class="text-xs h-muted mt-0.5 tabular-nums">Spending Cash Left: <strong style="color:var(--h-emerald);">${{ budget.remaining_spending_cash }}</strong> · Bills ${{ budget.bills_total }}</div>
             </div>
-            <a href="{% url 'budget' %}" class="text-xs font-medium" style="color:var(--h-amber);">Details →</a>
+            <a href="{% url 'budget' %}" class="text-xs font-medium" style="color:var(--h-amber);">Pie Chart →</a>
           </div>
           <div class="space-y-2.5">
             {% for c in budget.categories|slice:":4" %}
@@ -211,7 +216,10 @@
 
         {% elif w.id == 'apps' %}
         <section class="h-card rounded-2xl p-4 space-y-3">
-          <span class="text-xs font-semibold uppercase tracking-wider h-muted block">Quick Apps</span>
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold uppercase tracking-wider h-muted">Quick Apps</span>
+            <a href="{% url 'settings' %}#apps" class="text-xs font-medium" style="color:var(--h-amber);">Customize →</a>
+          </div>
           <div class="grid grid-cols-4 gap-2">
             {% for app in prefs.quick_apps_json %}
             <a href="{{ app.url }}" target="_blank" rel="noreferrer" class="h-card-alt rounded-xl p-2.5 flex flex-col items-center gap-1.5 text-center hover:opacity-85">

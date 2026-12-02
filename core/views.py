@@ -10,6 +10,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
+from django.db.models import Q
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -20,7 +21,11 @@ from core.models import (
     BudgetCategory,
     CalendarEvent,
     GoogleCalendarConnection,
+    Household,
     HouseholdMembership,
+    RecurringBill,
+    SCOPE_HOUSEHOLD,
+    SCOPE_PERSONAL,
     SinkingFund,
     Transaction,
     WorkItem,
@@ -28,7 +33,8 @@ from core.models import (
     generate_api_key_token,
     seed_household_defaults,
 )
-from core.services.budget_service import compute_budget_overview
+from core.services.budget_service import apply_scope_filter, compute_budget_overview
+from core.services.receipt_scanner import scan_receipt_image
 from core.services.google_calendar import (
     build_google_calendar_auth_url,
     delete_work_item_from_google,
@@ -218,9 +224,12 @@ def switch_household_view(request: HttpRequest, slug: str) -> HttpResponse:
     membership = HouseholdMembership.objects.select_related("household").filter(
         user=request.user, household__slug=slug
     ).first()
-    if membership:
-        request.session["active_household_slug"] = membership.household.slug
-        seed_household_defaults(membership.household)
+    target_hh = membership.household if membership else None
+    if not target_hh and request.user.is_superuser:
+        target_hh = Household.objects.filter(slug=slug).first()
+    if target_hh:
+        request.session["active_household_slug"] = target_hh.slug
+        seed_household_defaults(target_hh)
     next_url = request.GET.get("next") or request.META.get("HTTP_REFERER") or reverse("home")
     return redirect(next_url)
 
@@ -232,14 +241,17 @@ def switch_household_view(request: HttpRequest, slug: str) -> HttpResponse:
 def home_view(request: HttpRequest) -> HttpResponse:
     hh = request.active_household
     prefs = ensure_user_dashboard_prefs(request.user, hh)
-    budget = compute_budget_overview(hh, period="M")
+    budget = compute_budget_overview(hh, period="M", scope="all", user=request.user)
 
-    open_tasks = list(
+    open_tasks_qs = apply_scope_filter(
         WorkItem.objects.filter(household=hh, completed_at__isnull=True)
         .exclude(status=WorkItem.STATUS_DONE)
         .select_related("budget_category")
-        .order_by("due_date", "-created_at")
+        .order_by("due_date", "-created_at"),
+        "all",
+        request.user,
     )
+    open_tasks = list(open_tasks_qs)
     focus_tasks = [t for t in open_tasks if t.bucket in ("overdue", "today")][:6]
     due_today_count = len([t for t in open_tasks if t.bucket in ("overdue", "today")])
 
@@ -247,6 +259,11 @@ def home_view(request: HttpRequest) -> HttpResponse:
     mealie_shop = get_shopping_lists(hh)
     upcoming_events = list(
         CalendarEvent.objects.filter(household=hh, start_at__gte=timezone.now() - timedelta(hours=6))
+        .filter(
+            Q(connection__user=request.user)
+            | Q(connection__share_with_household=True)
+            | Q(connection__isnull=True)
+        )
         .order_by("start_at")[:5]
     )
     cams = hh.traffic_cameras_json or (WENTZVILLE_FORISTELL_CAMERAS if hh.enable_traffic_cameras else [])
@@ -278,12 +295,17 @@ def tasks_view(request: HttpRequest) -> HttpResponse:
     if view_mode not in ("checklist", "kanban", "gantt"):
         view_mode = "checklist"
     time_range = request.GET.get("range", "all")
+    scope = request.GET.get("scope", "all")
     q = request.GET.get("q", "").strip().lower()
 
     all_items = list(
-        WorkItem.objects.filter(household=hh)
-        .select_related("budget_category", "parent", "sinking_fund")
-        .order_by("due_date", "-created_at")
+        apply_scope_filter(
+            WorkItem.objects.filter(household=hh)
+            .select_related("budget_category", "parent", "sinking_fund")
+            .order_by("due_date", "-created_at"),
+            scope,
+            request.user,
+        )
     )
     if q:
         all_items = [t for t in all_items if q in t.title.lower() or q in t.notes.lower()]
@@ -334,6 +356,7 @@ def tasks_view(request: HttpRequest) -> HttpResponse:
             "active_tab": "tasks",
             "view_mode": view_mode,
             "time_range": time_range,
+            "scope": scope,
             "query": request.GET.get("q", ""),
             "grouped": grouped,
             "kanban_cols": kanban_cols,
@@ -374,8 +397,14 @@ def task_create_view(request: HttpRequest) -> HttpResponse:
         except ValueError:
             due_time_obj = None
 
+    scope = request.POST.get("scope", SCOPE_HOUSEHOLD)
+    if scope not in (SCOPE_HOUSEHOLD, SCOPE_PERSONAL):
+        scope = SCOPE_HOUSEHOLD
+
     wi = WorkItem.objects.create(
         household=hh,
+        owner=request.user,
+        scope=scope,
         parent=parent,
         title=title[:255],
         notes=request.POST.get("notes", ""),
@@ -463,11 +492,14 @@ def task_delete_view(request: HttpRequest, task_id: int) -> HttpResponse:
 def budget_view(request: HttpRequest) -> HttpResponse:
     hh = request.active_household
     sub_tab = request.GET.get("tab", "overview")
-    if sub_tab not in ("overview", "categories", "ledger", "funds"):
+    if sub_tab not in ("overview", "bills", "categories", "ledger", "funds"):
         sub_tab = "overview"
     period = request.GET.get("period", "M").upper()
-    overview = compute_budget_overview(hh, period=period)
-    open_tasks = list(WorkItem.objects.filter(household=hh, completed_at__isnull=True))
+    scope = request.GET.get("scope", "all").lower()
+    overview = compute_budget_overview(hh, period=period, scope=scope, user=request.user)
+    open_tasks = list(
+        apply_scope_filter(WorkItem.objects.filter(household=hh, completed_at__isnull=True), scope, request.user)
+    )
 
     return render(
         request,
@@ -475,9 +507,11 @@ def budget_view(request: HttpRequest) -> HttpResponse:
         {
             "active_tab": "budget",
             "sub_tab": sub_tab,
+            "scope": overview["scope"],
             "budget": overview,
             "open_tasks": open_tasks,
             "today_iso": timezone.localdate().isoformat(),
+            "gemini_configured": bool(getattr(settings, "GEMINI_API_KEY", "")),
         },
     )
 
@@ -499,6 +533,87 @@ def update_income_view(request: HttpRequest) -> HttpResponse:
 
 @login_required
 @require_POST
+def bill_create_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    name = request.POST.get("name", "").strip()
+    amount = _decimal_or_none(request.POST.get("amount"))
+    if not name or amount is None or amount <= 0:
+        messages.error(request, "Bill name and positive amount are required.")
+        return redirect(reverse("budget") + "?tab=bills")
+    bill_type = request.POST.get("bill_type", RecurringBill.BILL_FIXED)
+    if bill_type not in (RecurringBill.BILL_FIXED, RecurringBill.BILL_FLEXIBLE):
+        bill_type = RecurringBill.BILL_FIXED
+    cat_id = request.POST.get("category_id")
+    cat = BudgetCategory.objects.filter(household=hh, id=cat_id).first() if cat_id else None
+    due_day = None
+    try:
+        d = int(request.POST.get("due_day") or 0)
+        if 1 <= d <= 31:
+            due_day = d
+    except ValueError:
+        due_day = None
+    scope = request.POST.get("scope", SCOPE_HOUSEHOLD)
+    if scope not in (SCOPE_HOUSEHOLD, SCOPE_PERSONAL):
+        scope = SCOPE_HOUSEHOLD
+
+    RecurringBill.objects.create(
+        household=hh,
+        owner=request.user,
+        scope=scope,
+        category=cat,
+        name=name[:150],
+        bill_type=bill_type,
+        amount=amount,
+        due_day=due_day,
+        notes=request.POST.get("notes", ""),
+    )
+    messages.success(request, f"Added recurring bill '{name}' (${amount}/mo).")
+    return redirect(reverse("budget") + "?tab=bills")
+
+
+@login_required
+@require_POST
+def bill_edit_view(request: HttpRequest, bill_id: int) -> HttpResponse:
+    hh = request.active_household
+    bill = get_object_or_404(RecurringBill, household=hh, id=bill_id)
+    name = request.POST.get("name", "").strip()
+    if name:
+        bill.name = name[:150]
+    amt = _decimal_or_none(request.POST.get("amount"))
+    if amt is not None and amt >= 0:
+        bill.amount = amt
+    btype = request.POST.get("bill_type")
+    if btype in (RecurringBill.BILL_FIXED, RecurringBill.BILL_FLEXIBLE):
+        bill.bill_type = btype
+    cat_id = request.POST.get("category_id")
+    if cat_id is not None:
+        bill.category = BudgetCategory.objects.filter(household=hh, id=cat_id).first() if cat_id else None
+    try:
+        d = int(request.POST.get("due_day") or 0)
+        bill.due_day = d if 1 <= d <= 31 else None
+    except ValueError:
+        pass
+    scope = request.POST.get("scope")
+    if scope in (SCOPE_HOUSEHOLD, SCOPE_PERSONAL):
+        bill.scope = scope
+    bill.notes = request.POST.get("notes", bill.notes)
+    bill.save()
+    messages.success(request, f"Updated '{bill.name}' (${bill.amount}/mo).")
+    return redirect(reverse("budget") + "?tab=bills")
+
+
+@login_required
+@require_POST
+def bill_delete_view(request: HttpRequest, bill_id: int) -> HttpResponse:
+    hh = request.active_household
+    bill = get_object_or_404(RecurringBill, household=hh, id=bill_id)
+    bill.delete()
+    messages.info(request, "Recurring bill removed.")
+    return redirect(reverse("budget") + "?tab=bills")
+
+
+@login_required
+@require_POST
 def transaction_create_view(request: HttpRequest) -> HttpResponse:
     hh = request.active_household
     merchant = request.POST.get("merchant", "").strip()
@@ -509,8 +624,13 @@ def transaction_create_view(request: HttpRequest) -> HttpResponse:
     cat_id = request.POST.get("category_id")
     cat = BudgetCategory.objects.filter(household=hh, id=cat_id).first() if cat_id else None
     tx_date = _date_or_none(request.POST.get("date")) or timezone.localdate()
+    scope = request.POST.get("scope", SCOPE_HOUSEHOLD)
+    if scope not in (SCOPE_HOUSEHOLD, SCOPE_PERSONAL):
+        scope = SCOPE_HOUSEHOLD
     Transaction.objects.create(
         household=hh,
+        owner=request.user,
+        scope=scope,
         category=cat,
         date=tx_date,
         amount=amount,
@@ -520,7 +640,45 @@ def transaction_create_view(request: HttpRequest) -> HttpResponse:
         created_by=request.user,
     )
     messages.success(request, f"Logged ${amount} for {merchant}.")
-    return redirect("budget")
+    return redirect(request.POST.get("next") or "budget")
+
+
+@login_required
+@require_POST
+def transaction_edit_view(request: HttpRequest, tx_id: int) -> HttpResponse:
+    hh = request.active_household
+    tx = get_object_or_404(Transaction, household=hh, id=tx_id)
+    merchant = request.POST.get("merchant", "").strip()
+    if merchant:
+        tx.merchant = merchant[:200]
+    amt = _decimal_or_none(request.POST.get("amount"))
+    if amt is not None and amt > 0:
+        tx.amount = amt
+    tx_date = _date_or_none(request.POST.get("date"))
+    if tx_date:
+        tx.date = tx_date
+    cat_id = request.POST.get("category_id")
+    if cat_id is not None:
+        tx.category = BudgetCategory.objects.filter(household=hh, id=cat_id).first() if cat_id else None
+    scope = request.POST.get("scope")
+    if scope in (SCOPE_HOUSEHOLD, SCOPE_PERSONAL):
+        tx.scope = scope
+    tx.notes = request.POST.get("notes", tx.notes)
+    tx.save()
+    messages.success(request, f"Updated '{tx.merchant}'.")
+    return redirect(reverse("budget") + "?tab=ledger")
+
+
+@login_required
+@require_POST
+def receipt_scan_view(request: HttpRequest) -> JsonResponse:
+    hh = request.active_household
+    uploaded = request.FILES.get("receipt")
+    if not uploaded:
+        return JsonResponse({"ok": False, "error": "Please select a receipt photo."}, status=400)
+    cats = list(BudgetCategory.objects.filter(household=hh).values_list("name", flat=True))
+    res = scan_receipt_image(uploaded.read(), uploaded.content_type or "image/jpeg", cats)
+    return JsonResponse(res)
 
 
 @login_required
@@ -591,9 +749,14 @@ def sinking_fund_create_view(request: HttpRequest) -> HttpResponse:
     target = _decimal_or_none(request.POST.get("target_amount"))
     monthly = _decimal_or_none(request.POST.get("monthly_contribution")) or Decimal("50.00")
     target_d = _date_or_none(request.POST.get("target_date"))
+    scope = request.POST.get("scope", SCOPE_HOUSEHOLD)
+    if scope not in (SCOPE_HOUSEHOLD, SCOPE_PERSONAL):
+        scope = SCOPE_HOUSEHOLD
     if name and target and target > 0:
         SinkingFund.objects.create(
             household=hh,
+            owner=request.user,
+            scope=scope,
             name=name[:120],
             target_amount=target,
             monthly_contribution=monthly,
@@ -605,13 +768,43 @@ def sinking_fund_create_view(request: HttpRequest) -> HttpResponse:
 
 @login_required
 @require_POST
+def sinking_fund_edit_view(request: HttpRequest, fund_id: int) -> HttpResponse:
+    hh = request.active_household
+    sf = get_object_or_404(SinkingFund, household=hh, id=fund_id)
+    name = request.POST.get("name", "").strip()
+    if name:
+        sf.name = name[:120]
+    target = _decimal_or_none(request.POST.get("target_amount"))
+    if target and target > 0:
+        sf.target_amount = target
+    monthly = _decimal_or_none(request.POST.get("monthly_contribution"))
+    if monthly is not None:
+        sf.monthly_contribution = monthly
+    cur = _decimal_or_none(request.POST.get("current_balance"))
+    if cur is not None:
+        sf.current_balance = cur
+    target_d = _date_or_none(request.POST.get("target_date"))
+    if target_d is not None:
+        sf.target_date = target_d
+    sf.save()
+    messages.success(request, f"Updated '{sf.name}'.")
+    return redirect(reverse("budget") + "?tab=funds")
+
+
+@login_required
+@require_POST
 def sinking_fund_contribute_view(request: HttpRequest, fund_id: int) -> HttpResponse:
     hh = request.active_household
     sf = get_object_or_404(SinkingFund, household=hh, id=fund_id)
-    amt = _decimal_or_none(request.POST.get("amount")) or Decimal("50.00")
-    sf.current_balance = min(sf.target_amount, sf.current_balance + amt)
+    raw = (request.POST.get("amount") or "").strip()
+    try:
+        amt = Decimal(raw) if raw else sf.monthly_contribution
+    except (InvalidOperation, ValueError):
+        amt = sf.monthly_contribution
+    sf.current_balance = max(Decimal("0.00"), sf.current_balance + amt)
     sf.save(update_fields=["current_balance"])
-    messages.success(request, f"Added ${amt} to '{sf.name}'.")
+    verb = "Added" if amt >= 0 else "Withdrew"
+    messages.success(request, f"{verb} ${abs(amt)} {'to' if amt >= 0 else 'from'} '{sf.name}'.")
     return redirect(reverse("budget") + "?tab=funds")
 
 
@@ -735,6 +928,41 @@ def traffic_refresh_view(request: HttpRequest) -> HttpResponse:
     return redirect(request.POST.get("next") or "traffic")
 
 
+@login_required
+@require_POST
+def traffic_add_camera_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    name = request.POST.get("name", "").strip()
+    stream_url = request.POST.get("stream_url", "").strip()
+    if name and stream_url:
+        cams = list(hh.traffic_cameras_json or [])
+        cams.append(
+            {
+                "id": f"custom-{secrets.token_hex(4)}",
+                "name": name[:120],
+                "stream_url": stream_url,
+                "mile_marker": 999.0,
+            }
+        )
+        hh.enable_traffic_cameras = True
+        hh.traffic_cameras_json = cams
+        hh.save(update_fields=["enable_traffic_cameras", "traffic_cameras_json"])
+        messages.success(request, f"Added camera '{name}'.")
+    return redirect("traffic")
+
+
+@login_required
+@require_POST
+def traffic_remove_camera_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    cam_id = request.POST.get("cam_id", "").strip()
+    cams = [c for c in (hh.traffic_cameras_json or []) if c.get("id") != cam_id]
+    hh.traffic_cameras_json = cams
+    hh.save(update_fields=["traffic_cameras_json"])
+    messages.info(request, "Removed camera.")
+    return redirect("traffic")
+
+
 # ---------------------------------------------------------------------------
 # Google Calendar Two-Way OAuth & Sync
 # ---------------------------------------------------------------------------
@@ -819,6 +1047,19 @@ def google_calendar_save_ics(request: HttpRequest) -> HttpResponse:
 
 @login_required
 @require_POST
+def google_calendar_toggle_share(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    conn = GoogleCalendarConnection.objects.filter(user=request.user, household=hh).first()
+    if conn:
+        conn.share_with_household = not conn.share_with_household
+        conn.save(update_fields=["share_with_household"])
+        state_lbl = "shared with household" if conn.share_with_household else "private to you"
+        messages.success(request, f"Google Calendar events are now {state_lbl}.")
+    return redirect("settings")
+
+
+@login_required
+@require_POST
 def google_calendar_disconnect(request: HttpRequest) -> HttpResponse:
     hh = request.active_household
     GoogleCalendarConnection.objects.filter(user=request.user, household=hh).delete()
@@ -884,6 +1125,43 @@ def update_widgets_view(request: HttpRequest) -> HttpResponse:
     prefs.save(update_fields=["widgets_json"])
     messages.success(request, "Dashboard widgets updated.")
     return redirect(request.POST.get("next") or "home")
+
+
+@login_required
+@require_POST
+def quick_app_add_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    prefs = ensure_user_dashboard_prefs(request.user, hh)
+    name = request.POST.get("name", "").strip()
+    url = request.POST.get("url", "").strip()
+    color = request.POST.get("color", "#F59E0B").strip() or "#F59E0B"
+    if name and url:
+        apps = list(prefs.quick_apps_json or [])
+        badge = (request.POST.get("badge", "").strip() or name[:2]).upper()[:3]
+        apps.append({"name": name[:40], "url": url[:500], "badge": badge, "color": color[:16]})
+        prefs.quick_apps_json = apps
+        prefs.save(update_fields=["quick_apps_json"])
+        messages.success(request, f"Added '{name}' to Quick Apps.")
+    return redirect(request.POST.get("next") or "settings")
+
+
+@login_required
+@require_POST
+def quick_app_delete_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    prefs = ensure_user_dashboard_prefs(request.user, hh)
+    idx_raw = request.POST.get("index", "")
+    apps = list(prefs.quick_apps_json or [])
+    try:
+        idx = int(idx_raw)
+        if 0 <= idx < len(apps):
+            removed = apps.pop(idx)
+            prefs.quick_apps_json = apps
+            prefs.save(update_fields=["quick_apps_json"])
+            messages.info(request, f"Removed '{removed.get('name', 'App')}' from Quick Apps.")
+    except ValueError:
+        pass
+    return redirect(request.POST.get("next") or "settings")
 
 
 @login_required

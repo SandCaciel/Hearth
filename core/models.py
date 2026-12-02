@@ -23,8 +23,13 @@ DEFAULT_CATEGORIES = [
 DEFAULT_QUICK_APPS = [
     {"name": "Mealie", "url": "https://mealie.caciel.net", "badge": "ME", "color": "#38BDF8"},
     {"name": "Arcane Vault", "url": "https://arcvault.caciel.net", "badge": "AV", "color": "#A855F7"},
-    {"name": "Vaultwarden", "url": "https://vault.caciel.net", "badge": "VW", "color": "#10B981"},
-    {"name": "Authentik", "url": "https://auth.caciel.net", "badge": "ID", "color": "#F59E0B"},
+]
+
+SCOPE_HOUSEHOLD = "household"
+SCOPE_PERSONAL = "personal"
+SCOPE_CHOICES = [
+    (SCOPE_HOUSEHOLD, "Household"),
+    (SCOPE_PERSONAL, "Personal"),
 ]
 
 
@@ -73,6 +78,7 @@ class Household(models.Model):
     mealie_api_token = models.CharField(max_length=512, blank=True)
     discord_webhook_url = models.URLField(max_length=512, blank=True)
     monthly_income = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
+    default_scope = models.CharField(max_length=16, choices=SCOPE_CHOICES, default=SCOPE_HOUSEHOLD)
     enable_traffic_cameras = models.BooleanField(default=False)
     traffic_cameras_json = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -162,6 +168,8 @@ class WorkItem(models.Model):
     ]
 
     household = models.ForeignKey(Household, on_delete=models.CASCADE, related_name="work_items")
+    owner = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="owned_work_items")
+    scope = models.CharField(max_length=16, choices=SCOPE_CHOICES, default=SCOPE_HOUSEHOLD)
     parent = models.ForeignKey("self", on_delete=models.CASCADE, null=True, blank=True, related_name="subtasks")
     title = models.CharField(max_length=255)
     notes = models.TextField(blank=True)
@@ -218,6 +226,8 @@ class WorkItem(models.Model):
 
 class SinkingFund(models.Model):
     household = models.ForeignKey(Household, on_delete=models.CASCADE, related_name="sinking_funds")
+    owner = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="owned_sinking_funds")
+    scope = models.CharField(max_length=16, choices=SCOPE_CHOICES, default=SCOPE_HOUSEHOLD)
     name = models.CharField(max_length=120)
     target_amount = models.DecimalField(max_digits=12, decimal_places=2)
     current_balance = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
@@ -251,6 +261,8 @@ class Transaction(models.Model):
     ]
 
     household = models.ForeignKey(Household, on_delete=models.CASCADE, related_name="transactions")
+    owner = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="owned_transactions")
+    scope = models.CharField(max_length=16, choices=SCOPE_CHOICES, default=SCOPE_HOUSEHOLD)
     category = models.ForeignKey(
         BudgetCategory, on_delete=models.SET_NULL, null=True, blank=True, related_name="transactions"
     )
@@ -270,6 +282,35 @@ class Transaction(models.Model):
 
     class Meta:
         ordering = ["-date", "-created_at"]
+
+
+class RecurringBill(models.Model):
+    BILL_FIXED = "fixed"
+    BILL_FLEXIBLE = "flexible"
+    BILL_TYPE_CHOICES = [
+        (BILL_FIXED, "Fixed Monthly"),
+        (BILL_FLEXIBLE, "Flexible Monthly"),
+    ]
+
+    household = models.ForeignKey(Household, on_delete=models.CASCADE, related_name="recurring_bills")
+    owner = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="owned_bills")
+    scope = models.CharField(max_length=16, choices=SCOPE_CHOICES, default=SCOPE_HOUSEHOLD)
+    category = models.ForeignKey(
+        BudgetCategory, on_delete=models.SET_NULL, null=True, blank=True, related_name="recurring_bills"
+    )
+    name = models.CharField(max_length=150)
+    bill_type = models.CharField(max_length=16, choices=BILL_TYPE_CHOICES, default=BILL_FIXED)
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    due_day = models.PositiveSmallIntegerField(null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+    notes = models.TextField(blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["bill_type", "due_day", "name"]
+
+    def __str__(self) -> str:
+        return f"{self.name} (${self.amount})"
 
 
 class GroceryPriceLog(models.Model):
@@ -292,6 +333,7 @@ class GroceryPriceLog(models.Model):
 class GoogleCalendarConnection(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="google_calendars")
     household = models.ForeignKey(Household, on_delete=models.CASCADE, related_name="google_calendars")
+    share_with_household = models.BooleanField(default=False)
     access_token = models.TextField(blank=True)
     refresh_token = models.TextField(blank=True)
     token_expires_at = models.DateTimeField(null=True, blank=True)

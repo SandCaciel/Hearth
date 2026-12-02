@@ -42,12 +42,17 @@ class ActiveHouseholdMiddleware:
 
             active_slug = request.session.get("active_household_slug")
             active = next((h for h in households if h.slug == active_slug), None)
+            if not active and request.user.is_superuser and active_slug:
+                active = Household.objects.filter(slug=active_slug).first()
             if not active and households:
                 active = households[0]
                 request.session["active_household_slug"] = active.slug
+            if not active and request.user.is_superuser:
+                active = Household.objects.order_by("name").first()
+                if active:
+                    request.session["active_household_slug"] = active.slug
 
             if not active and (request.user.is_approved or request.user.is_superuser):
-                # Fallback personal household so approved user is never stranded
                 slug = f"personal-{request.user.username.lower()[:24]}"
                 active, _ = Household.objects.get_or_create(
                     slug=slug,

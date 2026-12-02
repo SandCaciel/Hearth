@@ -155,3 +155,6 @@ GOOGLE_CALENDAR_CLIENT_SECRET = os.getenv("GOOGLE_CALENDAR_CLIENT_SECRET", "")
 VAPID_PUBLIC_KEY = os.getenv("VAPID_PUBLIC_KEY", "")
 VAPID_PRIVATE_KEY = os.getenv("VAPID_PRIVATE_KEY", "")
 VAPID_CLAIMS_EMAIL = os.getenv("VAPID_CLAIMS_EMAIL", "mailto:sandcm55@gmail.com")
+
+# AI Receipt Scanner (optional Gemini Vision)
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")

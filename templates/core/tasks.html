@@ -9,11 +9,18 @@
   <!-- Top Controls -->
   <div class="flex flex-wrap items-center justify-between gap-2">
     <div class="grid grid-cols-3 rounded-xl p-1 h-card text-xs font-medium flex-1 max-w-sm">
-      <a href="?view=checklist&range={{ time_range }}" class="py-1.5 rounded-lg text-center" style="{% if view_mode == 'checklist' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">Checklist</a>
-      <a href="?view=kanban" class="py-1.5 rounded-lg text-center" style="{% if view_mode == 'kanban' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">Kanban</a>
-      <a href="?view=gantt" class="py-1.5 rounded-lg text-center" style="{% if view_mode == 'gantt' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">Year Gantt</a>
+      <a href="?view=checklist&range={{ time_range }}&scope={{ scope }}" class="py-1.5 rounded-lg text-center" style="{% if view_mode == 'checklist' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">Checklist</a>
+      <a href="?view=kanban&scope={{ scope }}" class="py-1.5 rounded-lg text-center" style="{% if view_mode == 'kanban' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">Kanban</a>
+      <a href="?view=gantt&scope={{ scope }}" class="py-1.5 rounded-lg text-center" style="{% if view_mode == 'gantt' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">Year Gantt</a>
     </div>
     <button @click="showAdd = true" type="button" class="px-3.5 py-2 rounded-xl text-xs font-semibold" style="background:var(--h-amber);color:#111827;">+ Add Task</button>
+  </div>
+
+  <!-- Scope Filter Bar -->
+  <div class="flex flex-wrap items-center gap-1.5 text-xs">
+    <a href="?view={{ view_mode }}&range={{ time_range }}&scope=all" class="px-2.5 py-1 rounded-full border h-border" style="{% if scope == 'all' %}background:var(--h-amber-soft);color:var(--h-amber);border-color:var(--h-amber);{% else %}background:var(--h-card);color:var(--h-muted);{% endif %}">All</a>
+    <a href="?view={{ view_mode }}&range={{ time_range }}&scope=household" class="px-2.5 py-1 rounded-full border h-border" style="{% if scope == 'household' %}background:var(--h-amber-soft);color:var(--h-amber);border-color:var(--h-amber);{% else %}background:var(--h-card);color:var(--h-muted);{% endif %}">Household</a>
+    <a href="?view={{ view_mode }}&range={{ time_range }}&scope=personal" class="px-2.5 py-1 rounded-full border h-border" style="{% if scope == 'personal' %}background:var(--h-amber-soft);color:var(--h-amber);border-color:var(--h-amber);{% else %}background:var(--h-card);color:var(--h-muted);{% endif %}">Personal</a>
   </div>
 
   {% if view_mode == 'checklist' %}
@@ -194,10 +201,16 @@
             </select>
           </div>
         </div>
-        <label class="flex items-center gap-2 pt-1 cursor-pointer">
-          <input type="checkbox" name="sync_to_google_calendar" checked class="accent-amber-500" />
-          <span>Sync this task to Google Calendar (when connected)</span>
-        </label>
+        <div class="flex items-center justify-between gap-2 pt-1">
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" name="sync_to_google_calendar" checked class="accent-amber-500" />
+            <span>Sync to Google Calendar</span>
+          </label>
+          <select name="scope" class="px-2.5 py-1.5 rounded-lg h-card-alt outline-none">
+            <option value="household">Household</option>
+            <option value="personal">Personal</option>
+          </select>
+        </div>
         <button type="submit" class="w-full py-2.5 rounded-xl font-semibold" style="background:var(--h-amber);color:#111827;">Create Task</button>
       </form>
     </div>

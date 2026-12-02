@@ -12,6 +12,7 @@ from core.models import (
     HouseholdMembership,
     NotificationLog,
     PushSubscription,
+    RecurringBill,
     SinkingFund,
     Transaction,
     User,
@@ -35,6 +36,7 @@ admin.site.register(WorkItem)
 admin.site.register(BudgetCategory)
 admin.site.register(SinkingFund)
 admin.site.register(Transaction)
+admin.site.register(RecurringBill)
 admin.site.register(GroceryPriceLog)
 admin.site.register(GoogleCalendarConnection)
 admin.site.register(CalendarEvent)
