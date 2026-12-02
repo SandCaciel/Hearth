@@ -15,13 +15,13 @@ GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5
 
 
 def scan_receipt_image(
-    image_bytes: bytes, mime_type: str, category_names: list[str]
+    image_bytes: bytes, mime_type: str, category_names: list[str], api_key: str = ""
 ) -> dict[str, Any]:
-    api_key = (getattr(settings, "GEMINI_API_KEY", "") or "").strip()
-    if not api_key:
+    effective_key = (api_key or getattr(settings, "GEMINI_API_KEY", "") or "").strip()
+    if not effective_key:
         return {
             "ok": False,
-            "error": "Add GEMINI_API_KEY to Pompeii .env to enable AI receipt scanning.",
+            "error": "Add a Gemini API key in Settings → AI Receipt Scanner (or set GEMINI_API_KEY in server .env) to enable receipt scanning.",
         }
     if not image_bytes:
         return {"ok": False, "error": "No image data uploaded."}
@@ -51,7 +51,7 @@ def scan_receipt_image(
 
     try:
         with httpx.Client(timeout=20.0) as client:
-            resp = client.post(GEMINI_URL, params={"key": api_key}, json=payload)
+            resp = client.post(GEMINI_URL, params={"key": effective_key}, json=payload)
             resp.raise_for_status()
             data = resp.json()
         text = (

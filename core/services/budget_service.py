@@ -10,10 +10,12 @@ from django.utils import timezone
 
 from core.models import (
     BudgetCategory,
+    DebtAccount,
     HouseholdMembership,
     RecurringBill,
     SCOPE_HOUSEHOLD,
     SCOPE_PERSONAL,
+    SavingsAccount,
     SinkingFund,
     Transaction,
     WorkItem,
@@ -236,6 +238,20 @@ def compute_budget_overview(household, period: str = "M", scope: str = "all", us
             user,
         )
     )
+    savings_accounts = list(
+        apply_scope_filter(SavingsAccount.objects.filter(household=household), scope, user)
+    )
+    debt_accounts = list(
+        apply_scope_filter(DebtAccount.objects.filter(household=household), scope, user)
+    )
+
+    savings_accounts_total = sum((a.balance for a in savings_accounts), Decimal("0.00")).quantize(Decimal("0.01"))
+    sinking_funds_total = sum((sf.current_balance for sf in sinking_funds), Decimal("0.00")).quantize(Decimal("0.01"))
+    total_savings = (savings_accounts_total + sinking_funds_total).quantize(Decimal("0.01"))
+    total_debt = sum((d.current_balance for d in debt_accounts), Decimal("0.00")).quantize(Decimal("0.01"))
+    total_debt_min_payment = sum((d.minimum_payment for d in debt_accounts), Decimal("0.00")).quantize(Decimal("0.01"))
+    net_savings_position = (total_savings - total_debt).quantize(Decimal("0.01"))
+
     recent_transactions = list(
         apply_scope_filter(Transaction.objects.filter(household=household), scope, user)
         .select_related("category", "work_item")[:200]
@@ -288,10 +304,70 @@ def compute_budget_overview(household, period: str = "M", scope: str = "all", us
         if c["spent"] > 0
     ]
 
+    savings_type_colors = {
+        SavingsAccount.TYPE_EMERGENCY: "#10B981",
+        SavingsAccount.TYPE_HYS: "#38BDF8",
+        SavingsAccount.TYPE_GENERAL: "#6366F1",
+        SavingsAccount.TYPE_CD: "#A855F7",
+        SavingsAccount.TYPE_IRA: "#F59E0B",
+        SavingsAccount.TYPE_MONEY_MARKET: "#14B8A6",
+        SavingsAccount.TYPE_OTHER: "#94A3B8",
+    }
+    savings_type_labels = dict(SavingsAccount.TYPE_CHOICES)
+    savings_grouped: dict[str, list[SavingsAccount]] = {}
+    for acc in savings_accounts:
+        if acc.balance > 0:
+            savings_grouped.setdefault(acc.account_type, []).append(acc)
+    savings_slices = [
+        {
+            "key": f"sav-{atype}",
+            "label": savings_type_labels.get(atype, atype.title()),
+            "value": float(sum((a.balance for a in accs), Decimal("0.00"))),
+            "color": savings_type_colors.get(atype, "#10B981"),
+            "items": [
+                {
+                    "label": f"{a.name}" + (f" ({a.institution})" if a.institution else ""),
+                    "amount": float(a.balance),
+                }
+                for a in accs
+            ],
+        }
+        for atype, accs in savings_grouped.items()
+    ]
+    if sinking_funds_total > 0:
+        savings_slices.append(
+            {
+                "key": "sinking_funds",
+                "label": "Sinking Funds",
+                "value": float(sinking_funds_total),
+                "color": "#EC4899",
+                "items": [{"label": sf.name, "amount": float(sf.current_balance)} for sf in sinking_funds if sf.current_balance > 0],
+            }
+        )
+
+    debt_palette = ["#F43F5E", "#FB923C", "#A855F7", "#EAB308", "#38BDF8", "#6366F1"]
+    debt_slices = [
+        {
+            "key": f"debt-{d.id}",
+            "label": d.name,
+            "value": float(d.current_balance),
+            "color": debt_palette[idx % len(debt_palette)],
+            "items": [
+                {
+                    "label": f"{d.get_debt_type_display()}" + (f" · {d.apr}% APR" if d.apr else ""),
+                    "amount": float(d.current_balance),
+                }
+            ],
+        }
+        for idx, d in enumerate([x for x in debt_accounts if x.current_balance > 0])
+    ]
+
     pie_charts = {
         "overview": [s for s in overview_slices if s["value"] > 0],
         "bills": bills_slices,
         "categories": category_slices,
+        "savings": savings_slices,
+        "debt": debt_slices,
     }
 
     return {
@@ -319,6 +395,14 @@ def compute_budget_overview(household, period: str = "M", scope: str = "all", us
         "flexible_bills": flexible_bills,
         "categories": cat_rows,
         "sinking_funds": sinking_funds,
+        "savings_accounts": savings_accounts,
+        "debt_accounts": debt_accounts,
+        "savings_accounts_total": savings_accounts_total,
+        "sinking_funds_total": sinking_funds_total,
+        "total_savings": total_savings,
+        "total_debt": total_debt,
+        "total_debt_min_payment": total_debt_min_payment,
+        "net_savings_position": net_savings_position,
         "recent_transactions": recent_transactions,
         "pie_charts": pie_charts,
     }

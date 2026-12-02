@@ -15,12 +15,14 @@ from core.models import (
     ApiKey,
     BudgetCategory,
     CalendarEvent,
+    DebtAccount,
     GoogleCalendarConnection,
     GroceryPriceLog,
     Household,
     PushSubscription,
     RecurringBill,
     SCOPE_HOUSEHOLD,
+    SavingsAccount,
     SinkingFund,
     Transaction,
     WorkItem,
@@ -211,6 +213,52 @@ class SinkingFundIn(Schema):
 
 class ContributeIn(Schema):
     amount: Decimal
+
+
+class SavingsAccountIn(Schema):
+    name: str
+    account_type: str = SavingsAccount.TYPE_GENERAL
+    balance: Decimal = Decimal("0.00")
+    apy: Optional[Decimal] = None
+    monthly_contribution: Decimal = Decimal("0.00")
+    institution: str = ""
+    scope: str = SCOPE_HOUSEHOLD
+    notes: str = ""
+
+
+class SavingsAccountPatch(Schema):
+    name: Optional[str] = None
+    account_type: Optional[str] = None
+    balance: Optional[Decimal] = None
+    apy: Optional[Decimal] = None
+    monthly_contribution: Optional[Decimal] = None
+    institution: Optional[str] = None
+    scope: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class DebtAccountIn(Schema):
+    name: str
+    debt_type: str = DebtAccount.TYPE_CREDIT_CARD
+    current_balance: Decimal = Decimal("0.00")
+    original_balance: Optional[Decimal] = None
+    apr: Optional[Decimal] = None
+    minimum_payment: Decimal = Decimal("0.00")
+    due_day: Optional[int] = None
+    scope: str = SCOPE_HOUSEHOLD
+    notes: str = ""
+
+
+class DebtAccountPatch(Schema):
+    name: Optional[str] = None
+    debt_type: Optional[str] = None
+    current_balance: Optional[Decimal] = None
+    original_balance: Optional[Decimal] = None
+    apr: Optional[Decimal] = None
+    minimum_payment: Optional[Decimal] = None
+    due_day: Optional[int] = None
+    scope: Optional[str] = None
+    notes: Optional[str] = None
 
 
 class ShoppingItemIn(Schema):
@@ -430,6 +478,9 @@ def budget_overview(request, period: str = "M"):
         "total_cap": float(ov["total_cap"]),
         "total_spent": float(ov["total_spent"]),
         "safe_to_spend": float(ov["safe_to_spend"]),
+        "total_savings": float(ov["total_savings"]),
+        "total_debt": float(ov["total_debt"]),
+        "net_savings_position": float(ov["net_savings_position"]),
         "pct_spent": ov["pct_spent"],
         "on_track": ov["on_track"],
         "upcoming_tasks_cost": float(ov["upcoming_tasks_cost"]),
@@ -676,6 +727,153 @@ def contribute_sinking_fund(request, fund_id: int, payload: ContributeIn):
     sf.current_balance = min(sf.target_amount, sf.current_balance + max(Decimal("0.00"), payload.amount))
     sf.save(update_fields=["current_balance"])
     return {"id": sf.id, "current_balance": float(sf.current_balance), "percent_funded": sf.percent_funded}
+
+
+@api.get("/savings", auth=SessionOrBearerAuth())
+def list_savings_accounts(request):
+    _, hh = _resolve_context(request)
+    return [
+        {
+            "id": a.id,
+            "name": a.name,
+            "account_type": a.account_type,
+            "balance": float(a.balance),
+            "apy": float(a.apy) if a.apy is not None else None,
+            "monthly_contribution": float(a.monthly_contribution),
+            "institution": a.institution,
+            "scope": a.scope,
+            "notes": a.notes,
+        }
+        for a in SavingsAccount.objects.filter(household=hh)
+    ]
+
+
+@api.post("/savings", auth=SessionOrBearerAuth())
+def create_savings_account(request, payload: SavingsAccountIn):
+    user, hh = _resolve_context(request, require_write=True)
+    acc = SavingsAccount.objects.create(
+        household=hh,
+        owner=user,
+        scope=payload.scope,
+        name=payload.name.strip()[:120],
+        account_type=payload.account_type,
+        balance=payload.balance,
+        apy=payload.apy,
+        monthly_contribution=payload.monthly_contribution,
+        institution=payload.institution.strip()[:120],
+        notes=payload.notes,
+    )
+    return {"id": acc.id, "name": acc.name, "balance": float(acc.balance)}
+
+
+@api.patch("/savings/{account_id}", auth=SessionOrBearerAuth())
+def patch_savings_account(request, account_id: int, payload: SavingsAccountPatch):
+    _, hh = _resolve_context(request, require_write=True)
+    acc = SavingsAccount.objects.filter(household=hh, id=account_id).first()
+    if not acc:
+        raise HttpError(404, "Savings account not found")
+    for field in ("name", "account_type", "balance", "apy", "monthly_contribution", "institution", "scope", "notes"):
+        val = getattr(payload, field)
+        if val is not None:
+            setattr(acc, field, val)
+    acc.save()
+    return {"id": acc.id, "name": acc.name, "balance": float(acc.balance)}
+
+
+@api.post("/savings/{account_id}/adjust", auth=SessionOrBearerAuth())
+def adjust_savings_account(request, account_id: int, payload: ContributeIn):
+    _, hh = _resolve_context(request, require_write=True)
+    acc = SavingsAccount.objects.filter(household=hh, id=account_id).first()
+    if not acc:
+        raise HttpError(404, "Savings account not found")
+    acc.balance = max(Decimal("0.00"), acc.balance + payload.amount)
+    acc.save(update_fields=["balance", "updated_at"])
+    return {"id": acc.id, "balance": float(acc.balance)}
+
+
+@api.delete("/savings/{account_id}", auth=SessionOrBearerAuth())
+def delete_savings_account(request, account_id: int):
+    _, hh = _resolve_context(request, require_write=True)
+    acc = SavingsAccount.objects.filter(household=hh, id=account_id).first()
+    if not acc:
+        raise HttpError(404, "Savings account not found")
+    acc.delete()
+    return {"deleted": True}
+
+
+@api.get("/debts", auth=SessionOrBearerAuth())
+def list_debt_accounts(request):
+    _, hh = _resolve_context(request)
+    return [
+        {
+            "id": d.id,
+            "name": d.name,
+            "debt_type": d.debt_type,
+            "current_balance": float(d.current_balance),
+            "original_balance": float(d.original_balance) if d.original_balance is not None else None,
+            "apr": float(d.apr) if d.apr is not None else None,
+            "minimum_payment": float(d.minimum_payment),
+            "due_day": d.due_day,
+            "percent_paid": d.percent_paid,
+            "scope": d.scope,
+            "notes": d.notes,
+        }
+        for d in DebtAccount.objects.filter(household=hh)
+    ]
+
+
+@api.post("/debts", auth=SessionOrBearerAuth())
+def create_debt_account(request, payload: DebtAccountIn):
+    user, hh = _resolve_context(request, require_write=True)
+    d = DebtAccount.objects.create(
+        household=hh,
+        owner=user,
+        scope=payload.scope,
+        name=payload.name.strip()[:120],
+        debt_type=payload.debt_type,
+        current_balance=payload.current_balance,
+        original_balance=payload.original_balance,
+        apr=payload.apr,
+        minimum_payment=payload.minimum_payment,
+        due_day=payload.due_day,
+        notes=payload.notes,
+    )
+    return {"id": d.id, "name": d.name, "current_balance": float(d.current_balance)}
+
+
+@api.patch("/debts/{debt_id}", auth=SessionOrBearerAuth())
+def patch_debt_account(request, debt_id: int, payload: DebtAccountPatch):
+    _, hh = _resolve_context(request, require_write=True)
+    d = DebtAccount.objects.filter(household=hh, id=debt_id).first()
+    if not d:
+        raise HttpError(404, "Debt account not found")
+    for field in ("name", "debt_type", "current_balance", "original_balance", "apr", "minimum_payment", "due_day", "scope", "notes"):
+        val = getattr(payload, field)
+        if val is not None:
+            setattr(d, field, val)
+    d.save()
+    return {"id": d.id, "name": d.name, "current_balance": float(d.current_balance), "percent_paid": d.percent_paid}
+
+
+@api.post("/debts/{debt_id}/payment", auth=SessionOrBearerAuth())
+def pay_debt_account(request, debt_id: int, payload: ContributeIn):
+    _, hh = _resolve_context(request, require_write=True)
+    d = DebtAccount.objects.filter(household=hh, id=debt_id).first()
+    if not d:
+        raise HttpError(404, "Debt account not found")
+    d.current_balance = max(Decimal("0.00"), d.current_balance - payload.amount)
+    d.save(update_fields=["current_balance", "updated_at"])
+    return {"id": d.id, "current_balance": float(d.current_balance), "percent_paid": d.percent_paid}
+
+
+@api.delete("/debts/{debt_id}", auth=SessionOrBearerAuth())
+def delete_debt_account(request, debt_id: int):
+    _, hh = _resolve_context(request, require_write=True)
+    d = DebtAccount.objects.filter(household=hh, id=debt_id).first()
+    if not d:
+        raise HttpError(404, "Debt account not found")
+    d.delete()
+    return {"deleted": True}
 
 
 @api.get("/calendar/events", auth=SessionOrBearerAuth())

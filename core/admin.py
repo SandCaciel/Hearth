@@ -6,6 +6,7 @@ from core.models import (
     BudgetCategory,
     CalendarEvent,
     DashboardPreference,
+    DebtAccount,
     GoogleCalendarConnection,
     GroceryPriceLog,
     Household,
@@ -13,6 +14,7 @@ from core.models import (
     NotificationLog,
     PushSubscription,
     RecurringBill,
+    SavingsAccount,
     SinkingFund,
     Transaction,
     User,
@@ -37,6 +39,8 @@ admin.site.register(BudgetCategory)
 admin.site.register(SinkingFund)
 admin.site.register(Transaction)
 admin.site.register(RecurringBill)
+admin.site.register(SavingsAccount)
+admin.site.register(DebtAccount)
 admin.site.register(GroceryPriceLog)
 admin.site.register(GoogleCalendarConnection)
 admin.site.register(CalendarEvent)

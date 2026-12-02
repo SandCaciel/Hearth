@@ -1,35 +1,35 @@
 {% extends "base.html" %}
 {% block title %}Meals{% endblock %}
 {% block content %}
-<div class="space-y-4" x-data="{ showTrip: false }">
+<div class="space-y-4 min-w-0" x-data="{ showTrip: false }">
 
   <!-- Mealie Recipes & Meal Planner -->
-  <section class="h-card rounded-2xl p-4 space-y-3">
+  <section class="h-card rounded-2xl p-4 space-y-3 min-w-0 overflow-hidden">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <span class="text-xs font-semibold uppercase tracking-wider h-muted">Mealie Recipes &amp; Meal Plan</span>
-      <div class="flex items-center gap-3 text-xs font-medium">
+      <div class="flex items-center gap-3 text-xs font-medium flex-shrink-0">
         <a href="{{ meals.recipes_url }}" target="_blank" style="color:var(--h-sky);">Browse Recipes ↗</a>
         <a href="{{ meals.planner_url }}" target="_blank" style="color:var(--h-amber);">Meal Planner ↗</a>
       </div>
     </div>
 
     {% if meals.today %}
-    <div class="h-card-alt rounded-xl p-3.5 flex items-center justify-between gap-2">
-      <div>
+    <div class="h-card-alt rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-2 min-w-0">
+      <div class="min-w-0 flex-1">
         <div class="text-xs h-muted">Today's Scheduled Meal</div>
-        <div class="text-sm font-semibold mt-0.5">{{ meals.today.title }}</div>
+        <div class="text-sm font-semibold mt-0.5 break-words">{{ meals.today.title }}</div>
       </div>
-      <a href="{{ meals.today.url }}" target="_blank" class="text-xs px-3 py-1.5 rounded-lg font-medium" style="background:var(--h-sky-soft);color:var(--h-sky);">Open Recipe ↗</a>
+      <a href="{{ meals.today.url }}" target="_blank" class="text-xs px-3 py-1.5 rounded-lg font-medium flex-shrink-0" style="background:var(--h-sky-soft);color:var(--h-sky);">Open Recipe ↗</a>
     </div>
     {% endif %}
 
     {% if random_pick %}
-    <div class="h-card-alt rounded-xl p-3.5 flex items-center justify-between gap-2" style="border-color:var(--h-amber);">
-      <div>
+    <div class="h-card-alt rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-2 min-w-0" style="border-color:var(--h-amber);">
+      <div class="min-w-0 flex-1">
         <div class="text-xs" style="color:var(--h-amber);">🎲 Random Mealie Pick</div>
-        <div class="text-sm font-semibold mt-0.5">{{ random_pick.name }}</div>
+        <div class="text-sm font-semibold mt-0.5 break-words">{{ random_pick.name }}</div>
       </div>
-      <a href="{{ random_pick.url }}" target="_blank" class="text-xs px-3 py-1.5 rounded-lg font-medium" style="background:var(--h-amber-soft);color:var(--h-amber);">Open Recipe ↗</a>
+      <a href="{{ random_pick.url }}" target="_blank" class="text-xs px-3 py-1.5 rounded-lg font-medium flex-shrink-0" style="background:var(--h-amber-soft);color:var(--h-amber);">Open Recipe ↗</a>
     </div>
     {% endif %}
 
@@ -41,13 +41,13 @@
     </form>
 
     {% if recent_recipes %}
-    <div class="pt-2 border-t h-border space-y-1.5">
+    <div class="pt-2 border-t h-border space-y-1.5 min-w-0">
       <div class="text-xs font-semibold h-muted">Recipes in Mealie</div>
-      <div class="grid sm:grid-cols-2 gap-1.5">
+      <div class="grid sm:grid-cols-2 gap-1.5 min-w-0">
         {% for r in recent_recipes %}
-        <a href="{{ r.url }}" target="_blank" class="px-3 py-2 rounded-xl h-card-alt flex items-center justify-between gap-2 text-xs hover:opacity-85">
-          <span class="truncate font-medium">{{ r.name }}</span>
-          <span style="color:var(--h-sky);">↗</span>
+        <a href="{{ r.url }}" target="_blank" class="px-3 py-2 rounded-xl h-card-alt flex items-start justify-between gap-2 text-xs hover:opacity-85 min-w-0">
+          <span class="font-medium break-words whitespace-normal leading-snug min-w-0 flex-1">{{ r.name }}</span>
+          <span class="flex-shrink-0 mt-0.5" style="color:var(--h-sky);">↗</span>
         </a>
         {% endfor %}
       </div>
@@ -56,7 +56,7 @@
   </section>
 
   <!-- Household Shopping Lists -->
-  <section class="h-card rounded-2xl p-4 space-y-3">
+  <section class="h-card rounded-2xl p-4 space-y-3 min-w-0 overflow-hidden">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div>
         <span class="text-xs font-semibold uppercase tracking-wider h-muted">Mealie Shopping Lists</span>
@@ -99,12 +99,12 @@
         <form method="post" action="{% url 'meals_toggle_item' item.id %}">
           {% csrf_token %}
           <input type="hidden" name="checked" value="{% if item.checked %}0{% else %}1{% endif %}" />
-          <button type="submit" class="w-full text-left px-3 py-2 rounded-xl h-card-alt flex items-center gap-2.5 text-xs {% if item.checked %}opacity-50 line-through{% endif %}">
-            <span class="w-4 h-4 rounded-full border flex items-center justify-center" style="border-color:{% if item.checked %}var(--h-emerald){% else %}var(--h-muted){% endif %};background:{% if item.checked %}var(--h-emerald){% else %}transparent{% endif %};color:#fff;">
+          <button type="submit" class="w-full text-left px-3 py-2 rounded-xl h-card-alt flex items-center gap-2.5 text-xs min-w-0 {% if item.checked %}opacity-50 line-through{% endif %}">
+            <span class="w-4 h-4 rounded-full border flex items-center justify-center flex-shrink-0" style="border-color:{% if item.checked %}var(--h-emerald){% else %}var(--h-muted){% endif %};background:{% if item.checked %}var(--h-emerald){% else %}transparent{% endif %};color:#fff;">
               {% if item.checked %}✓{% endif %}
             </span>
-            <span class="flex-1">{{ item.display }}</span>
-            <span class="h-muted">{{ item.label }}</span>
+            <span class="flex-1 min-w-0 break-words">{{ item.display }}</span>
+            <span class="h-muted flex-shrink-0">{{ item.label }}</span>
           </button>
         </form>
         {% endfor %}

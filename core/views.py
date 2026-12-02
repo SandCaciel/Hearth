@@ -20,12 +20,14 @@ from django.views.decorators.http import require_POST
 from core.models import (
     BudgetCategory,
     CalendarEvent,
+    DebtAccount,
     GoogleCalendarConnection,
     Household,
     HouseholdMembership,
     RecurringBill,
     SCOPE_HOUSEHOLD,
     SCOPE_PERSONAL,
+    SavingsAccount,
     SinkingFund,
     Transaction,
     WorkItem,
@@ -494,7 +496,9 @@ def task_delete_view(request: HttpRequest, task_id: int) -> HttpResponse:
 def budget_view(request: HttpRequest) -> HttpResponse:
     hh = request.active_household
     sub_tab = request.GET.get("tab", "overview")
-    if sub_tab not in ("overview", "bills", "categories", "ledger", "funds"):
+    if sub_tab == "funds":
+        sub_tab = "savings"
+    if sub_tab not in ("overview", "bills", "categories", "ledger", "savings", "debt"):
         sub_tab = "overview"
     period = request.GET.get("period", "M").upper()
     scope = request.GET.get("scope", "all").lower()
@@ -513,7 +517,9 @@ def budget_view(request: HttpRequest) -> HttpResponse:
             "budget": overview,
             "open_tasks": open_tasks,
             "today_iso": timezone.localdate().isoformat(),
-            "gemini_configured": bool(getattr(settings, "GEMINI_API_KEY", "")),
+            "savings_type_choices": SavingsAccount.TYPE_CHOICES,
+            "debt_type_choices": DebtAccount.TYPE_CHOICES,
+            "gemini_configured": bool(hh.gemini_api_key or getattr(settings, "GEMINI_API_KEY", "")),
         },
     )
 
@@ -706,7 +712,12 @@ def receipt_scan_view(request: HttpRequest) -> JsonResponse:
     if not uploaded:
         return JsonResponse({"ok": False, "error": "Please select a receipt photo."}, status=400)
     cats = list(BudgetCategory.objects.filter(household=hh).values_list("name", flat=True))
-    res = scan_receipt_image(uploaded.read(), uploaded.content_type or "image/jpeg", cats)
+    res = scan_receipt_image(
+        uploaded.read(),
+        uploaded.content_type or "image/jpeg",
+        cats,
+        api_key=hh.gemini_api_key,
+    )
     return JsonResponse(res)
 
 
@@ -792,7 +803,7 @@ def sinking_fund_create_view(request: HttpRequest) -> HttpResponse:
             target_date=target_d,
         )
         messages.success(request, f"Created sinking fund '{name}'.")
-    return redirect(reverse("budget") + "?tab=funds")
+    return redirect(reverse("budget") + "?tab=savings")
 
 
 @login_required
@@ -817,7 +828,7 @@ def sinking_fund_edit_view(request: HttpRequest, fund_id: int) -> HttpResponse:
         sf.target_date = target_d
     sf.save()
     messages.success(request, f"Updated '{sf.name}'.")
-    return redirect(reverse("budget") + "?tab=funds")
+    return redirect(reverse("budget") + "?tab=savings")
 
 
 @login_required
@@ -834,7 +845,7 @@ def sinking_fund_contribute_view(request: HttpRequest, fund_id: int) -> HttpResp
     sf.save(update_fields=["current_balance"])
     verb = "Added" if amt >= 0 else "Withdrew"
     messages.success(request, f"{verb} ${abs(amt)} {'to' if amt >= 0 else 'from'} '{sf.name}'.")
-    return redirect(reverse("budget") + "?tab=funds")
+    return redirect(reverse("budget") + "?tab=savings")
 
 
 @login_required
@@ -844,7 +855,195 @@ def sinking_fund_delete_view(request: HttpRequest, fund_id: int) -> HttpResponse
     sf = get_object_or_404(SinkingFund, household=hh, id=fund_id)
     sf.delete()
     messages.info(request, "Sinking fund deleted.")
-    return redirect(reverse("budget") + "?tab=funds")
+    return redirect(reverse("budget") + "?tab=savings")
+
+
+@login_required
+@require_POST
+def savings_create_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    name = request.POST.get("name", "").strip()
+    account_type = request.POST.get("account_type", SavingsAccount.TYPE_GENERAL)
+    valid_types = {c[0] for c in SavingsAccount.TYPE_CHOICES}
+    if account_type not in valid_types:
+        account_type = SavingsAccount.TYPE_GENERAL
+    balance = _decimal_or_none(request.POST.get("balance")) or Decimal("0.00")
+    apy = _decimal_or_none(request.POST.get("apy"))
+    monthly = _decimal_or_none(request.POST.get("monthly_contribution")) or Decimal("0.00")
+    scope = request.POST.get("scope", SCOPE_HOUSEHOLD)
+    if scope not in (SCOPE_HOUSEHOLD, SCOPE_PERSONAL):
+        scope = SCOPE_HOUSEHOLD
+    if name:
+        SavingsAccount.objects.create(
+            household=hh,
+            owner=request.user,
+            scope=scope,
+            name=name[:120],
+            account_type=account_type,
+            balance=balance,
+            apy=apy,
+            monthly_contribution=monthly,
+            institution=request.POST.get("institution", "").strip()[:120],
+            notes=request.POST.get("notes", ""),
+        )
+        messages.success(request, f"Added savings account '{name}'.")
+    return redirect(reverse("budget") + "?tab=savings")
+
+
+@login_required
+@require_POST
+def savings_edit_view(request: HttpRequest, account_id: int) -> HttpResponse:
+    hh = request.active_household
+    acc = get_object_or_404(SavingsAccount, household=hh, id=account_id)
+    name = request.POST.get("name", "").strip()
+    if name:
+        acc.name = name[:120]
+    account_type = request.POST.get("account_type")
+    if account_type in {c[0] for c in SavingsAccount.TYPE_CHOICES}:
+        acc.account_type = account_type
+    bal = _decimal_or_none(request.POST.get("balance"))
+    if bal is not None:
+        acc.balance = bal
+    acc.apy = _decimal_or_none(request.POST.get("apy"))
+    monthly = _decimal_or_none(request.POST.get("monthly_contribution"))
+    if monthly is not None:
+        acc.monthly_contribution = monthly
+    scope = request.POST.get("scope")
+    if scope in (SCOPE_HOUSEHOLD, SCOPE_PERSONAL):
+        acc.scope = scope
+    acc.institution = request.POST.get("institution", acc.institution).strip()[:120]
+    acc.notes = request.POST.get("notes", acc.notes)
+    acc.save()
+    messages.success(request, f"Updated '{acc.name}'.")
+    return redirect(reverse("budget") + "?tab=savings")
+
+
+@login_required
+@require_POST
+def savings_adjust_view(request: HttpRequest, account_id: int) -> HttpResponse:
+    hh = request.active_household
+    acc = get_object_or_404(SavingsAccount, household=hh, id=account_id)
+    raw = (request.POST.get("amount") or "").strip()
+    try:
+        amt = Decimal(raw) if raw else acc.monthly_contribution
+    except (InvalidOperation, ValueError):
+        amt = acc.monthly_contribution
+    acc.balance = max(Decimal("0.00"), acc.balance + amt)
+    acc.save(update_fields=["balance", "updated_at"])
+    verb = "Added" if amt >= 0 else "Withdrew"
+    messages.success(request, f"{verb} ${abs(amt)} {'to' if amt >= 0 else 'from'} '{acc.name}'.")
+    return redirect(reverse("budget") + "?tab=savings")
+
+
+@login_required
+@require_POST
+def savings_delete_view(request: HttpRequest, account_id: int) -> HttpResponse:
+    hh = request.active_household
+    acc = get_object_or_404(SavingsAccount, household=hh, id=account_id)
+    acc.delete()
+    messages.info(request, "Savings account deleted.")
+    return redirect(reverse("budget") + "?tab=savings")
+
+
+@login_required
+@require_POST
+def debt_create_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    name = request.POST.get("name", "").strip()
+    debt_type = request.POST.get("debt_type", DebtAccount.TYPE_CREDIT_CARD)
+    if debt_type not in {c[0] for c in DebtAccount.TYPE_CHOICES}:
+        debt_type = DebtAccount.TYPE_CREDIT_CARD
+    cur = _decimal_or_none(request.POST.get("current_balance")) or Decimal("0.00")
+    orig = _decimal_or_none(request.POST.get("original_balance"))
+    apr = _decimal_or_none(request.POST.get("apr"))
+    min_pay = _decimal_or_none(request.POST.get("minimum_payment")) or Decimal("0.00")
+    due_day = None
+    try:
+        d = int(request.POST.get("due_day") or 0)
+        if 1 <= d <= 31:
+            due_day = d
+    except ValueError:
+        pass
+    scope = request.POST.get("scope", SCOPE_HOUSEHOLD)
+    if scope not in (SCOPE_HOUSEHOLD, SCOPE_PERSONAL):
+        scope = SCOPE_HOUSEHOLD
+    if name:
+        DebtAccount.objects.create(
+            household=hh,
+            owner=request.user,
+            scope=scope,
+            name=name[:120],
+            debt_type=debt_type,
+            current_balance=cur,
+            original_balance=orig,
+            apr=apr,
+            minimum_payment=min_pay,
+            due_day=due_day,
+            notes=request.POST.get("notes", ""),
+        )
+        messages.success(request, f"Added debt '{name}'.")
+    return redirect(reverse("budget") + "?tab=debt")
+
+
+@login_required
+@require_POST
+def debt_edit_view(request: HttpRequest, debt_id: int) -> HttpResponse:
+    hh = request.active_household
+    debt = get_object_or_404(DebtAccount, household=hh, id=debt_id)
+    name = request.POST.get("name", "").strip()
+    if name:
+        debt.name = name[:120]
+    debt_type = request.POST.get("debt_type")
+    if debt_type in {c[0] for c in DebtAccount.TYPE_CHOICES}:
+        debt.debt_type = debt_type
+    cur = _decimal_or_none(request.POST.get("current_balance"))
+    if cur is not None:
+        debt.current_balance = cur
+    debt.original_balance = _decimal_or_none(request.POST.get("original_balance"))
+    debt.apr = _decimal_or_none(request.POST.get("apr"))
+    min_pay = _decimal_or_none(request.POST.get("minimum_payment"))
+    if min_pay is not None:
+        debt.minimum_payment = min_pay
+    if "due_day" in request.POST:
+        try:
+            d = int(request.POST.get("due_day") or 0)
+            debt.due_day = d if 1 <= d <= 31 else None
+        except ValueError:
+            debt.due_day = None
+    scope = request.POST.get("scope")
+    if scope in (SCOPE_HOUSEHOLD, SCOPE_PERSONAL):
+        debt.scope = scope
+    debt.notes = request.POST.get("notes", debt.notes)
+    debt.save()
+    messages.success(request, f"Updated '{debt.name}'.")
+    return redirect(reverse("budget") + "?tab=debt")
+
+
+@login_required
+@require_POST
+def debt_payment_view(request: HttpRequest, debt_id: int) -> HttpResponse:
+    hh = request.active_household
+    debt = get_object_or_404(DebtAccount, household=hh, id=debt_id)
+    raw = (request.POST.get("amount") or "").strip()
+    try:
+        amt = Decimal(raw) if raw else debt.minimum_payment
+    except (InvalidOperation, ValueError):
+        amt = debt.minimum_payment
+    debt.current_balance = max(Decimal("0.00"), debt.current_balance - amt)
+    debt.save(update_fields=["current_balance", "updated_at"])
+    verb = "Paid" if amt >= 0 else "Added"
+    messages.success(request, f"{verb} ${abs(amt)} {'toward' if amt >= 0 else 'to'} '{debt.name}'.")
+    return redirect(reverse("budget") + "?tab=debt")
+
+
+@login_required
+@require_POST
+def debt_delete_view(request: HttpRequest, debt_id: int) -> HttpResponse:
+    hh = request.active_household
+    debt = get_object_or_404(DebtAccount, household=hh, id=debt_id)
+    debt.delete()
+    messages.info(request, "Debt account deleted.")
+    return redirect(reverse("budget") + "?tab=debt")
 
 
 @login_required
@@ -1123,6 +1322,7 @@ def settings_view(request: HttpRequest) -> HttpResponse:
             "gcal_redirect_uri": f"{settings.BASE_URL}{reverse('google_calendar_callback')}",
             "mealie_url": settings.MEALIE_BASE_URL,
             "mealie_tokens_url": f"{settings.MEALIE_BASE_URL}/user/profile/api-tokens",
+            "gemini_server_configured": bool(getattr(settings, "GEMINI_API_KEY", "")),
             "vapid_public_key": vapid_pub,
             "members": members,
             "api_keys": api_keys,
@@ -1212,6 +1412,23 @@ def update_mealie_token_view(request: HttpRequest) -> HttpResponse:
     hh.save(update_fields=["mealie_api_token", "mealie_household_slug"])
     messages.success(request, f"Saved Mealie settings for {hh.name}.")
     return redirect("settings")
+
+
+@login_required
+@require_POST
+def update_ai_scanner_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    if request.POST.get("clear") == "1":
+        hh.gemini_api_key = ""
+        hh.save(update_fields=["gemini_api_key"])
+        messages.info(request, f"Cleared Gemini receipt-scanner API key for {hh.name}.")
+        return redirect(reverse("settings") + "#ai-scanner")
+    key = request.POST.get("gemini_api_key", "").strip()
+    if key:
+        hh.gemini_api_key = key[:512]
+        hh.save(update_fields=["gemini_api_key"])
+        messages.success(request, f"Saved Gemini API key for {hh.name}'s AI receipt scanner.")
+    return redirect(reverse("settings") + "#ai-scanner")
 
 
 @login_required

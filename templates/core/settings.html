@@ -89,6 +89,40 @@
     </form>
   </section>
 
+  <!-- AI Receipt Scanner (Gemini API Key) -->
+  <section id="ai-scanner" class="h-card rounded-2xl p-4 space-y-3">
+    <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
+      <div>
+        <span class="text-xs font-semibold uppercase tracking-wider h-muted">AI Receipt Scanner (Gemini)</span>
+        <p class="text-xs h-muted mt-0.5">Optional per-household Google Gemini API key so {{ active_household.name }} can scan receipt photos using its own free/paid quota.</p>
+      </div>
+      <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" class="self-start text-xs font-medium flex-shrink-0" style="color:var(--h-sky);">Get Gemini Key ↗</a>
+    </div>
+    <div class="text-xs">
+      Status:
+      {% if active_household.gemini_api_key %}
+        <span class="font-semibold" style="color:var(--h-emerald);">● Household Key Active</span>
+      {% elif gemini_server_configured %}
+        <span class="font-semibold" style="color:var(--h-sky);">● Using Server Default Key</span>
+      {% else %}
+        <span class="h-muted">Not configured (optional)</span>
+      {% endif %}
+    </div>
+    <form method="post" action="{% url 'update_ai_scanner' %}" class="space-y-2.5 text-xs">
+      {% csrf_token %}
+      <div>
+        <label class="h-muted block mb-1">Gemini API Key</label>
+        <input name="gemini_api_key" type="password" placeholder="{% if active_household.gemini_api_key %}•••••••• (leave blank to keep){% else %}AIza...{% endif %}" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none" />
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <button type="submit" class="px-4 py-2 rounded-xl font-semibold" style="background:var(--h-amber);color:#111827;">Save Gemini Key</button>
+        {% if active_household.gemini_api_key %}
+        <button type="submit" name="clear" value="1" class="px-3 py-2 rounded-xl h-card-alt h-muted">Clear Household Key</button>
+        {% endif %}
+      </div>
+    </form>
+  </section>
+
   <!-- Two-Way Google Calendar Sync -->
   <section id="gcal" class="h-card rounded-2xl p-4 space-y-3">
     <div>

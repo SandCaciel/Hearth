@@ -45,6 +45,14 @@ urlpatterns = [
     path("budget/fund/<int:fund_id>/edit/", views.sinking_fund_edit_view, name="sinking_fund_edit"),
     path("budget/fund/<int:fund_id>/contribute/", views.sinking_fund_contribute_view, name="sinking_fund_contribute"),
     path("budget/fund/<int:fund_id>/delete/", views.sinking_fund_delete_view, name="sinking_fund_delete"),
+    path("budget/savings/create/", views.savings_create_view, name="savings_create"),
+    path("budget/savings/<int:account_id>/edit/", views.savings_edit_view, name="savings_edit"),
+    path("budget/savings/<int:account_id>/adjust/", views.savings_adjust_view, name="savings_adjust"),
+    path("budget/savings/<int:account_id>/delete/", views.savings_delete_view, name="savings_delete"),
+    path("budget/debt/create/", views.debt_create_view, name="debt_create"),
+    path("budget/debt/<int:debt_id>/edit/", views.debt_edit_view, name="debt_edit"),
+    path("budget/debt/<int:debt_id>/payment/", views.debt_payment_view, name="debt_payment"),
+    path("budget/debt/<int:debt_id>/delete/", views.debt_delete_view, name="debt_delete"),
 
     # Mealie Actions
     path("meals/random/", views.meals_random_view, name="meals_random"),
@@ -71,6 +79,7 @@ urlpatterns = [
     path("preferences/quick-apps/add/", views.quick_app_add_view, name="quick_app_add"),
     path("preferences/quick-apps/delete/", views.quick_app_delete_view, name="quick_app_delete"),
     path("preferences/mealie/", views.update_mealie_token_view, name="update_mealie_token"),
+    path("preferences/ai-scanner/", views.update_ai_scanner_view, name="update_ai_scanner"),
     path("preferences/notifications/", views.update_notifications_view, name="update_notifications"),
     path("preferences/notifications/test/", views.test_notification_view, name="test_notification"),
     path("preferences/api-keys/create/", views.create_api_key_view, name="create_api_key"),

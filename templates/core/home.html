@@ -2,19 +2,19 @@
 {% block title %}Home{% endblock %}
 {% block content %}
 {{ budget.pie_charts|json_script:"hearth-home-pie-data" }}
-<div class="space-y-4" x-data="{ showCustomize: false, confirmTask: null }">
+<div class="space-y-4 min-w-0" x-data="{ showCustomize: false, confirmTask: null }">
 
   <!-- Greeting & Daily Pulse -->
-  <div class="flex items-start justify-between gap-2">
-    <div>
-      <h1 class="text-xl font-semibold tracking-tight">Good {% now "A" %}, {{ user.first_name|default:user.username }}</h1>
-      <p class="text-xs h-muted mt-0.5 tabular-nums">
+  <div class="flex items-start justify-between gap-2 min-w-0">
+    <div class="min-w-0 flex-1">
+      <h1 class="text-xl font-semibold tracking-tight break-words">Good {% now "A" %}, {{ user.first_name|default:user.username }}</h1>
+      <p class="text-xs h-muted mt-0.5 tabular-nums break-words">
         <strong style="color:var(--h-text);">{{ due_today_count }} task{{ due_today_count|pluralize }}</strong> due ·
         <strong style="color:var(--h-text);">${{ budget.total_spent }}</strong> / ${{ budget.total_cap }} spent ({{ budget.pct_spent }}%)
       </p>
     </div>
     <button @click="showCustomize = !showCustomize" type="button"
-      class="text-xs px-3 py-1.5 rounded-xl h-card flex items-center gap-1.5 font-medium">
+      class="text-xs px-3 py-1.5 rounded-xl h-card flex items-center gap-1.5 font-medium flex-shrink-0">
       ⚙ Customize
     </button>
   </div>
@@ -37,12 +37,12 @@
   </form>
 
   <!-- Modular Dashboard Grid -->
-  <div class="grid md:grid-cols-2 gap-4 items-start">
+  <div class="grid md:grid-cols-2 gap-4 items-start min-w-0">
     {% for w in prefs.widgets_json %}
       {% if w.enabled %}
 
         {% if w.id == 'focus' %}
-        <section class="h-card rounded-2xl p-4 space-y-3">
+        <section class="h-card rounded-2xl p-4 space-y-3 min-w-0 max-w-full overflow-hidden">
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-2">
               <span class="text-xs font-semibold uppercase tracking-wider h-muted">Today's Focus</span>
@@ -88,15 +88,15 @@
         </section>
 
         {% elif w.id == 'traffic' and active_household.enable_traffic_cameras and traffic_cameras %}
-        <section class="h-card rounded-2xl p-4 space-y-3" x-data="{ activeIdx: 0, camStatus: 'loading', cams: [
+        <section class="h-card rounded-2xl p-4 space-y-3 min-w-0 max-w-full overflow-hidden" x-data="{ activeIdx: 0, camStatus: 'loading', cams: [
           {% for c in traffic_cameras %}{ id: '{{ c.id|escapejs }}', name: '{{ c.name|escapejs }}', url: '{{ c.stream_url|escapejs }}' }{% if not forloop.last %},{% endif %}{% endfor %}
         ] }" x-init="$nextTick(() => initHlsVideo($refs.camVideo, cams[0].url, (st) => camStatus = st))">
-          <div class="flex items-center justify-between gap-2">
-            <div>
+          <div class="flex items-center justify-between gap-2 min-w-0">
+            <div class="min-w-0">
               <span class="text-xs font-semibold uppercase tracking-wider" style="color:var(--h-sky);">📹 Live Traffic Cams</span>
               <div class="text-xs h-muted">Tap a camera below to switch stream</div>
             </div>
-            <a href="{% url 'traffic' %}" class="text-xs font-medium hover:underline" style="color:var(--h-sky);">Manage ({{ traffic_cameras|length }}) →</a>
+            <a href="{% url 'traffic' %}" class="text-xs font-medium hover:underline flex-shrink-0" style="color:var(--h-sky);">Manage ({{ traffic_cameras|length }}) →</a>
           </div>
           <div class="rounded-xl overflow-hidden bg-black aspect-video relative border h-border">
             <video x-ref="camVideo" controls autoplay muted playsinline class="w-full h-full object-cover"></video>
@@ -104,15 +104,15 @@
               :class="camStatus === 'live' ? 'text-emerald-400' : (camStatus === 'offline' ? 'text-rose-400' : 'text-amber-400')"
               x-text="camStatus === 'live' ? '● LIVE' : (camStatus === 'offline' ? '● OFFLINE' : '● LOADING')"></div>
           </div>
-          <div class="flex items-center justify-between gap-2 text-xs">
-            <span class="font-medium truncate" x-text="cams[activeIdx].name"></span>
+          <div class="flex items-center justify-between gap-2 text-xs min-w-0">
+            <span class="font-medium truncate min-w-0" x-text="cams[activeIdx].name"></span>
             <button type="button" @click="initHlsVideo($refs.camVideo, cams[activeIdx].url, (st) => camStatus = st)" class="px-2 py-0.5 rounded h-card-alt flex-shrink-0">↻ Retry</button>
           </div>
-          <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
+          <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-1 max-w-full">
             <template x-for="(cam, i) in cams" :key="cam.id">
               <button type="button"
                 @click="activeIdx = i; initHlsVideo($refs.camVideo, cam.url, (st) => camStatus = st)"
-                class="px-2.5 py-1 rounded-lg text-xs whitespace-nowrap border h-border transition"
+                class="px-2.5 py-1 rounded-lg text-xs whitespace-nowrap border h-border transition flex-shrink-0"
                 :style="activeIdx === i ? 'background:var(--h-sky-soft);color:var(--h-sky);border-color:var(--h-sky);' : 'background:var(--h-card-alt);'"
                 x-text="cam.name.replace('I-70 ', '')">
               </button>
@@ -121,7 +121,7 @@
         </section>
 
         {% elif w.id == 'calendar' %}
-        <section class="h-card rounded-2xl p-4 space-y-3">
+        <section class="h-card rounded-2xl p-4 space-y-3 min-w-0 max-w-full overflow-hidden">
           <div class="flex items-center justify-between">
             <span class="text-xs font-semibold uppercase tracking-wider h-muted">Google Calendar</span>
             <a href="{% url 'settings' %}#gcal" class="text-xs font-medium hover:underline" style="color:var(--h-amber);">Sync Settings →</a>
@@ -146,10 +146,10 @@
         </section>
 
         {% elif w.id == 'meal' %}
-        <section class="h-card rounded-2xl p-4 space-y-2.5">
-          <div class="flex items-center justify-between">
+        <section class="h-card rounded-2xl p-4 space-y-2.5 min-w-0 max-w-full overflow-hidden">
+          <div class="flex flex-wrap items-center justify-between gap-2">
             <span class="text-xs font-semibold uppercase tracking-wider h-muted">Tonight's Meal · Mealie</span>
-            <div class="flex items-center gap-2">
+            <div class="flex items-center gap-2 flex-shrink-0">
               <a href="{{ mealie_meals.recipes_url }}" target="_blank" class="text-xs font-medium" style="color:var(--h-sky);">Recipes ↗</a>
               <form method="post" action="{% url 'meals_random' %}">
                 {% csrf_token %}
@@ -159,12 +159,12 @@
             </div>
           </div>
           {% if mealie_meals.today %}
-            <div class="flex items-center justify-between gap-3">
-              <div>
-                <div class="text-sm font-semibold">{{ mealie_meals.today.title }}</div>
+            <div class="flex flex-wrap items-center justify-between gap-2 min-w-0">
+              <div class="min-w-0 flex-1">
+                <div class="text-sm font-semibold break-words">{{ mealie_meals.today.title }}</div>
                 <div class="text-xs h-muted mt-0.5">{{ mealie_meals.today.total_time|default:"Scheduled Today" }}</div>
               </div>
-              <a href="{{ mealie_meals.today.url }}" target="_blank" class="text-xs font-medium" style="color:var(--h-sky);">Open Recipe ↗</a>
+              <a href="{{ mealie_meals.today.url }}" target="_blank" class="text-xs font-medium flex-shrink-0" style="color:var(--h-sky);">Open Recipe ↗</a>
             </div>
           {% else %}
             <p class="text-xs h-muted">No meal scheduled today. <a href="{% url 'meals' %}" class="underline" style="color:var(--h-sky);">Spin a recipe</a> · <a href="{{ mealie_meals.planner_url }}" target="_blank" class="underline" style="color:var(--h-sky);">Open Planner ↗</a></p>
@@ -172,10 +172,10 @@
         </section>
 
         {% elif w.id == 'shopping' %}
-        <section class="h-card rounded-2xl p-4 space-y-2.5">
-          <div class="flex items-center justify-between gap-2">
+        <section class="h-card rounded-2xl p-4 space-y-2.5 min-w-0 max-w-full overflow-hidden">
+          <div class="flex flex-wrap items-center justify-between gap-2">
             <span class="text-xs font-semibold uppercase tracking-wider h-muted">Shopping List · Mealie</span>
-            <div class="flex items-center gap-2 text-xs font-medium">
+            <div class="flex items-center gap-2 text-xs font-medium flex-shrink-0">
               <a href="{{ mealie_shop.create_list_url }}" target="_blank" style="color:var(--h-sky);">+ New List ↗</a>
               <a href="{% url 'meals' %}" style="color:var(--h-emerald);">Open →</a>
             </div>
@@ -183,12 +183,12 @@
           {% if mealie_shop.needs_household_token %}
             <p class="text-xs h-muted">Link {{ active_household.name }}'s Mealie API token in <a href="{% url 'settings' %}#mealie" class="underline" style="color:var(--h-amber);">Settings</a> or <a href="{{ mealie_shop.create_list_url }}" target="_blank" class="underline" style="color:var(--h-sky);">open Mealie ↗</a>.</p>
           {% elif mealie_shop.items %}
-            <div class="flex items-center justify-between text-xs h-muted">
-              <a href="{{ mealie_shop.list_url }}" target="_blank" class="hover:underline" style="color:var(--h-sky);">{{ mealie_shop.list_name }} ↗</a>
+            <div class="flex items-center justify-between text-xs h-muted min-w-0">
+              <a href="{{ mealie_shop.list_url }}" target="_blank" class="hover:underline truncate" style="color:var(--h-sky);">{{ mealie_shop.list_name }} ↗</a>
             </div>
             <div class="flex flex-wrap gap-1.5">
               {% for it in mealie_shop.items|slice:":6" %}
-              <span class="text-xs px-2.5 py-1 rounded-lg h-card-alt {% if it.checked %}line-through opacity-50{% endif %}">{{ it.display }}</span>
+              <span class="text-xs px-2.5 py-1 rounded-lg h-card-alt break-words {% if it.checked %}line-through opacity-50{% endif %}">{{ it.display }}</span>
               {% endfor %}
             </div>
           {% else %}
@@ -197,54 +197,52 @@
         </section>
 
         {% elif w.id == 'budget' %}
-        <section class="h-card rounded-2xl p-4 space-y-3" x-data="homeBudgetPulse()" x-init="$nextTick(() => drawHomePie())" x-effect="drawHomePie()">
-          <div class="flex items-center justify-between gap-2">
-            <div>
+        <section class="h-card rounded-2xl p-4 space-y-3 min-w-0 max-w-full overflow-hidden" x-data="homeBudgetPulse()">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="min-w-0 flex-1">
               <span class="text-xs font-semibold uppercase tracking-wider h-muted">Budget Pulse</span>
-              <div class="text-xs h-muted mt-0.5 tabular-nums">Spending Cash Left: <strong style="color:var(--h-emerald);">${{ budget.remaining_spending_cash }}</strong> · Bills ${{ budget.bills_total }}</div>
+              <div class="text-xs h-muted mt-0.5 tabular-nums break-words">Cash Left: <strong style="color:var(--h-emerald);">${{ budget.remaining_spending_cash }}</strong> · Bills ${{ budget.bills_total }}</div>
             </div>
             <a href="{% url 'budget' %}" class="text-xs font-medium flex-shrink-0" style="color:var(--h-amber);">Full Budget →</a>
           </div>
 
-          <template x-if="activeSlices().length > 0">
-            <div class="h-card-alt rounded-xl p-3 space-y-2.5">
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-[11px] font-semibold uppercase tracking-wider h-muted">Visual Breakdown</span>
-                <div class="inline-flex rounded-lg p-0.5 h-card text-[11px]">
-                  <button type="button" @click="mode = 'categories'; selectedKey = null; $nextTick(() => drawHomePie())" class="px-2 py-0.5 rounded-md font-medium" :style="mode === 'categories' ? 'background:var(--h-amber-soft);color:var(--h-amber);' : 'color:var(--h-muted);'">Categories</button>
-                  <button type="button" @click="mode = 'overview'; selectedKey = null; $nextTick(() => drawHomePie())" class="px-2 py-0.5 rounded-md font-medium" :style="mode === 'overview' ? 'background:var(--h-amber-soft);color:var(--h-amber);' : 'color:var(--h-muted);'">All Money</button>
-                </div>
-              </div>
-              <div class="flex flex-col sm:flex-row items-center gap-3">
-                <svg x-ref="homePieSvg" viewBox="0 0 220 220" class="w-40 h-40 sm:w-44 sm:h-44 flex-shrink-0"></svg>
-                <div class="w-full flex-1 space-y-1">
-                  <template x-for="seg in segments()" :key="seg.key">
-                    <button type="button"
-                      @mouseenter="selectedKey = seg.key; drawHomePie()"
-                      @click="selectedKey = seg.key; drawHomePie()"
-                      class="w-full px-2 py-1 rounded-lg flex items-center justify-between text-xs transition"
-                      :style="activeSeg() && activeSeg().key === seg.key ? 'background:var(--h-card);border:1px solid var(--h-amber);' : 'border:1px solid transparent;'">
-                      <span class="flex items-center gap-1.5 min-w-0">
-                        <span class="w-2.5 h-2.5 rounded-full flex-shrink-0" :style="'background:' + seg.color"></span>
-                        <span class="truncate font-medium" x-text="seg.label"></span>
-                      </span>
-                      <span class="tabular-nums font-semibold flex-shrink-0 ml-2" x-text="'$' + seg.value.toFixed(0) + ' (' + seg.pct + '%)'"></span>
-                    </button>
-                  </template>
-                </div>
+          <div x-show="activeSlices().length > 0" class="h-card-alt rounded-xl p-3 space-y-2.5 min-w-0">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-[11px] font-semibold uppercase tracking-wider h-muted">Visual Breakdown</span>
+              <div class="inline-flex rounded-lg p-0.5 h-card text-[11px] flex-shrink-0">
+                <button type="button" @click="mode = 'categories'; selectedKey = null; $nextTick(() => drawHomePie())" class="px-2 py-0.5 rounded-md font-medium" :style="mode === 'categories' ? 'background:var(--h-amber-soft);color:var(--h-amber);' : 'color:var(--h-muted);'">Categories</button>
+                <button type="button" @click="mode = 'overview'; selectedKey = null; $nextTick(() => drawHomePie())" class="px-2 py-0.5 rounded-md font-medium" :style="mode === 'overview' ? 'background:var(--h-amber-soft);color:var(--h-amber);' : 'color:var(--h-muted);'">All Money</button>
               </div>
             </div>
-          </template>
+            <div class="flex flex-col sm:flex-row items-center gap-3 min-w-0">
+              <svg x-ref="homePieSvg" x-init="$nextTick(() => drawHomePie($el))" x-effect="drawHomePie($el)" viewBox="0 0 220 220" class="w-40 h-40 sm:w-44 sm:h-44 flex-shrink-0"></svg>
+              <div class="w-full min-w-0 flex-1 space-y-1">
+                <template x-for="seg in segments()" :key="seg.key">
+                  <button type="button"
+                    @mouseenter="selectedKey = seg.key; drawHomePie()"
+                    @click="selectedKey = seg.key; drawHomePie()"
+                    class="w-full px-2 py-1 rounded-lg flex items-center justify-between gap-2 text-xs transition min-w-0"
+                    :style="activeSeg() && activeSeg().key === seg.key ? 'background:var(--h-card);border:1px solid var(--h-amber);' : 'border:1px solid transparent;'">
+                    <span class="flex items-center gap-1.5 min-w-0 flex-1">
+                      <span class="w-2.5 h-2.5 rounded-full flex-shrink-0" :style="'background:' + seg.color"></span>
+                      <span class="truncate font-medium" x-text="seg.label"></span>
+                    </span>
+                    <span class="tabular-nums font-semibold flex-shrink-0" x-text="'$' + seg.value.toFixed(0) + ' (' + seg.pct + '%)'"></span>
+                  </button>
+                </template>
+              </div>
+            </div>
+          </div>
 
           <div class="space-y-2.5">
             {% for c in budget.categories %}
-            <div>
-              <div class="flex justify-between text-xs mb-1">
-                <span class="font-medium flex items-center gap-1.5">
+            <div class="min-w-0">
+              <div class="flex justify-between gap-2 text-xs mb-1 min-w-0">
+                <span class="font-medium flex items-center gap-1.5 min-w-0">
                   <span class="w-2.5 h-2.5 rounded-full flex-shrink-0" style="background:{{ c.color }};"></span>
-                  <span>{{ c.name }}</span>
+                  <span class="truncate">{{ c.name }}</span>
                 </span>
-                <span class="tabular-nums h-muted"><strong style="color:var(--h-text);">${{ c.spent }}</strong>{% if c.cap > 0 %} / ${{ c.cap }}{% endif %}</span>
+                <span class="tabular-nums h-muted flex-shrink-0"><strong style="color:var(--h-text);">${{ c.spent }}</strong>{% if c.cap > 0 %} / ${{ c.cap }}{% endif %}</span>
               </div>
               <div class="h-1.5 rounded-full overflow-hidden" style="background:var(--h-card-alt);">
                 <div class="h-full rounded-full" style="width:{% if c.pct > 100 %}100{% else %}{{ c.pct }}{% endif %}%;background:{% if c.over %}var(--h-coral){% else %}{{ c.color }}{% endif %};"></div>
@@ -255,15 +253,15 @@
         </section>
 
         {% elif w.id == 'apps' %}
-        <section class="h-card rounded-2xl p-4 space-y-3">
-          <div class="flex items-center justify-between">
+        <section class="h-card rounded-2xl p-4 space-y-3 min-w-0 max-w-full overflow-hidden">
+          <div class="flex items-center justify-between gap-2">
             <span class="text-xs font-semibold uppercase tracking-wider h-muted">Quick Apps</span>
-            <a href="{% url 'settings' %}#apps" class="text-xs font-medium" style="color:var(--h-amber);">Customize →</a>
+            <a href="{% url 'settings' %}#apps" class="text-xs font-medium flex-shrink-0" style="color:var(--h-amber);">Customize →</a>
           </div>
-          <div class="grid grid-cols-4 gap-2">
+          <div class="grid grid-cols-3 sm:grid-cols-4 gap-2">
             {% for app in prefs.quick_apps_json %}
-            <a href="{{ app.url }}" target="_blank" rel="noreferrer" class="h-card-alt rounded-xl p-2.5 flex flex-col items-center gap-1.5 text-center hover:opacity-85">
-              <div class="w-8 h-8 rounded-lg flex items-center justify-center text-xs font-bold" style="background:{{ app.color }}22;color:{{ app.color }};">{{ app.badge }}</div>
+            <a href="{{ app.url }}" target="_blank" rel="noreferrer" class="h-card-alt rounded-xl p-2.5 flex flex-col items-center gap-1.5 text-center hover:opacity-85 min-w-0">
+              <div class="w-8 h-8 rounded-lg flex items-center justify-center text-xs font-bold flex-shrink-0" style="background:{{ app.color }}22;color:{{ app.color }};">{{ app.badge }}</div>
               <span class="text-xs font-medium truncate w-full">{{ app.name }}</span>
             </a>
             {% endfor %}
@@ -339,11 +337,11 @@ function homeBudgetPulse() {
       }
       return segs.length ? segs[0] : null;
     },
-    drawHomePie() {
-      const svg = this.$refs && this.$refs.homePieSvg;
-      if (!svg || !window.renderHearthDonutSvg) return;
+    drawHomePie(svgEl) {
       const segs = this.segments();
       const act = this.activeSeg();
+      const svg = svgEl || (this.$refs && this.$refs.homePieSvg);
+      if (!svg || !window.renderHearthDonutSvg) return;
       window.renderHearthDonutSvg(
         svg,
         segs,

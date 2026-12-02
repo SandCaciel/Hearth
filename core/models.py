@@ -76,6 +76,7 @@ class Household(models.Model):
     authentik_group = models.CharField(max_length=120, blank=True)
     mealie_household_slug = models.CharField(max_length=120, blank=True)
     mealie_api_token = models.CharField(max_length=512, blank=True)
+    gemini_api_key = models.CharField(max_length=512, blank=True)
     discord_webhook_url = models.URLField(max_length=512, blank=True)
     monthly_income = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
     default_scope = models.CharField(max_length=16, choices=SCOPE_CHOICES, default=SCOPE_HOUSEHOLD)
@@ -315,6 +316,88 @@ class RecurringBill(models.Model):
 
     def __str__(self) -> str:
         return f"{self.name} (${self.amount})"
+
+
+class SavingsAccount(models.Model):
+    TYPE_EMERGENCY = "emergency"
+    TYPE_GENERAL = "general"
+    TYPE_HYS = "hys"
+    TYPE_CD = "cd"
+    TYPE_IRA = "ira"
+    TYPE_MONEY_MARKET = "money_market"
+    TYPE_OTHER = "other"
+    TYPE_CHOICES = [
+        (TYPE_EMERGENCY, "Emergency"),
+        (TYPE_GENERAL, "General Savings"),
+        (TYPE_HYS, "High Yield Savings"),
+        (TYPE_CD, "Certificate (CD)"),
+        (TYPE_IRA, "IRA / Retirement"),
+        (TYPE_MONEY_MARKET, "Money Market"),
+        (TYPE_OTHER, "Other"),
+    ]
+
+    household = models.ForeignKey(Household, on_delete=models.CASCADE, related_name="savings_accounts")
+    owner = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="owned_savings_accounts")
+    scope = models.CharField(max_length=16, choices=SCOPE_CHOICES, default=SCOPE_HOUSEHOLD)
+    name = models.CharField(max_length=120)
+    account_type = models.CharField(max_length=24, choices=TYPE_CHOICES, default=TYPE_GENERAL)
+    balance = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
+    apy = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    monthly_contribution = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
+    institution = models.CharField(max_length=120, blank=True)
+    notes = models.TextField(blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["account_type", "name"]
+
+    def __str__(self) -> str:
+        return f"{self.name} (${self.balance})"
+
+
+class DebtAccount(models.Model):
+    TYPE_CREDIT_CARD = "credit_card"
+    TYPE_AUTO = "auto"
+    TYPE_MORTGAGE = "mortgage"
+    TYPE_STUDENT = "student"
+    TYPE_PERSONAL = "personal"
+    TYPE_MEDICAL = "medical"
+    TYPE_OTHER = "other"
+    TYPE_CHOICES = [
+        (TYPE_CREDIT_CARD, "Credit Card"),
+        (TYPE_AUTO, "Auto Loan"),
+        (TYPE_MORTGAGE, "Mortgage"),
+        (TYPE_STUDENT, "Student Loan"),
+        (TYPE_PERSONAL, "Personal Loan"),
+        (TYPE_MEDICAL, "Medical"),
+        (TYPE_OTHER, "Other Debt"),
+    ]
+
+    household = models.ForeignKey(Household, on_delete=models.CASCADE, related_name="debt_accounts")
+    owner = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="owned_debt_accounts")
+    scope = models.CharField(max_length=16, choices=SCOPE_CHOICES, default=SCOPE_HOUSEHOLD)
+    name = models.CharField(max_length=120)
+    debt_type = models.CharField(max_length=24, choices=TYPE_CHOICES, default=TYPE_CREDIT_CARD)
+    current_balance = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
+    original_balance = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    apr = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    minimum_payment = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
+    due_day = models.PositiveSmallIntegerField(null=True, blank=True)
+    notes = models.TextField(blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-current_balance", "name"]
+
+    @property
+    def percent_paid(self) -> int:
+        if not self.original_balance or self.original_balance <= 0:
+            return 0
+        paid = ((self.original_balance - self.current_balance) / self.original_balance) * 100
+        return max(0, min(100, int(paid)))
+
+    def __str__(self) -> str:
+        return f"{self.name} (${self.current_balance})"
 
 
 class GroceryPriceLog(models.Model):

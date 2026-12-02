@@ -15,10 +15,12 @@ from core.models import (
     SCOPE_PERSONAL,
     BudgetCategory,
     CalendarEvent,
+    DebtAccount,
     GoogleCalendarConnection,
     Household,
     HouseholdMembership,
     RecurringBill,
+    SavingsAccount,
     SinkingFund,
     Transaction,
     User,
@@ -676,6 +678,159 @@ class HearthTestSuite(TestCase):
         self.assertContains(r_budget, "hearth-pie-data")
         self.assertContains(r_budget, "budgetPieSvg")
         self.assertNotContains(r_budget, '<path :d="seg.d"')
+
+    def test_savings_and_debt_accounts_scope_overview_and_pies(self):
+        user_b = User.objects.create_user(username="roommate_sav", email="sav@example.com", is_approved=True)
+        HouseholdMembership.objects.create(user=user_b, household=self.sanderson, role=HouseholdMembership.ROLE_MEMBER)
+
+        c = Client()
+        c.force_login(self.user_a)
+        r_sav = c.post(
+            reverse("savings_create"),
+            {
+                "name": "Ally High Yield",
+                "account_type": SavingsAccount.TYPE_HYS,
+                "balance": "2500.00",
+                "apy": "4.25",
+                "monthly_contribution": "200.00",
+                "institution": "Ally Bank",
+                "scope": SCOPE_HOUSEHOLD,
+            },
+        )
+        self.assertEqual(r_sav.status_code, 302)
+        c.post(
+            reverse("savings_create"),
+            {
+                "name": "Personal Roth IRA",
+                "account_type": SavingsAccount.TYPE_IRA,
+                "balance": "1000.00",
+                "scope": SCOPE_PERSONAL,
+            },
+        )
+        SinkingFund.objects.create(
+            household=self.sanderson,
+            owner=self.user_a,
+            scope=SCOPE_HOUSEHOLD,
+            name="Vacation",
+            target_amount=Decimal("2000.00"),
+            current_balance=Decimal("500.00"),
+            monthly_contribution=Decimal("100.00"),
+        )
+        ally = SavingsAccount.objects.get(household=self.sanderson, name="Ally High Yield")
+        c.post(reverse("savings_adjust", args=[ally.id]), {})
+        ally.refresh_from_db()
+        self.assertEqual(ally.balance, Decimal("2700.00"))
+
+        r_debt = c.post(
+            reverse("debt_create"),
+            {
+                "name": "Auto Loan",
+                "debt_type": DebtAccount.TYPE_AUTO,
+                "current_balance": "4000.00",
+                "original_balance": "10000.00",
+                "apr": "5.50",
+                "minimum_payment": "350.00",
+                "due_day": "12",
+                "scope": SCOPE_HOUSEHOLD,
+            },
+        )
+        self.assertEqual(r_debt.status_code, 302)
+        auto = DebtAccount.objects.get(household=self.sanderson, name="Auto Loan")
+        self.assertEqual(auto.percent_paid, 60)
+        c.post(reverse("debt_payment", args=[auto.id]), {"amount": "4500.00"})
+        auto.refresh_from_db()
+        self.assertEqual(auto.current_balance, Decimal("0.00"))
+        self.assertEqual(auto.percent_paid, 100)
+
+        # Reset balance to verify overview & pie datasets cleanly
+        c.post(
+            reverse("debt_edit", args=[auto.id]),
+            {"name": "Auto Loan", "debt_type": DebtAccount.TYPE_AUTO, "current_balance": "1500.00", "minimum_payment": "350.00"},
+        )
+        ov_a = compute_budget_overview(self.sanderson, period="M", scope="all", user=self.user_a)
+        self.assertEqual(ov_a["savings_accounts_total"], Decimal("3700.00"))
+        self.assertEqual(ov_a["sinking_funds_total"], Decimal("500.00"))
+        self.assertEqual(ov_a["total_savings"], Decimal("4200.00"))
+        self.assertEqual(ov_a["total_debt"], Decimal("1500.00"))
+        self.assertEqual(ov_a["net_savings_position"], Decimal("2700.00"))
+        self.assertTrue(any(s["key"] == "sinking_funds" for s in ov_a["pie_charts"]["savings"]))
+        self.assertEqual(len(ov_a["pie_charts"]["debt"]), 1)
+
+        # Housemate should not see user_a's personal IRA
+        ov_b = compute_budget_overview(self.sanderson, period="M", scope="all", user=user_b)
+        self.assertEqual(ov_b["savings_accounts_total"], Decimal("2700.00"))
+
+    def test_household_gemini_api_key_used_by_receipt_scan(self):
+        c = Client()
+        c.force_login(self.user_a)
+        r_save = c.post(reverse("update_ai_scanner"), {"gemini_api_key": "hh-gemini-key-123"})
+        self.assertEqual(r_save.status_code, 302)
+        self.sanderson.refresh_from_db()
+        self.assertEqual(self.sanderson.gemini_api_key, "hh-gemini-key-123")
+
+        fake_file = SimpleUploadedFile("receipt.jpg", b"jpegdata", content_type="image/jpeg")
+        with override_settings(GEMINI_API_KEY=""), patch("core.services.receipt_scanner.httpx.Client") as mock_httpx:
+            inst = MagicMock()
+            inst.__enter__.return_value = inst
+            inst.__exit__.return_value = False
+            resp = MagicMock()
+            resp.status_code = 200
+            resp.json.return_value = {
+                "candidates": [{"content": {"parts": [{"text": '{"merchant":"Aldi","amount":48.10,"date":"2026-12-02","category":"Groceries","notes":"Produce"}'}]}}]
+            }
+            inst.post.return_value = resp
+            mock_httpx.return_value = inst
+
+            r_scan = c.post(reverse("receipt_scan"), {"receipt": fake_file})
+            self.assertEqual(r_scan.status_code, 200)
+            self.assertTrue(r_scan.json()["ok"])
+            self.assertEqual(inst.post.call_args.kwargs["params"]["key"], "hh-gemini-key-123")
+
+        c.post(reverse("update_ai_scanner"), {"clear": "1"})
+        self.sanderson.refresh_from_db()
+        self.assertEqual(self.sanderson.gemini_api_key, "")
+
+    @override_settings(MEALIE_BASE_URL="https://mealie.caciel.net", MEALIE_API_KEY="global-crab-tok")
+    @patch("core.services.mealie_service.httpx.Client")
+    def test_templates_render_svg_effects_and_mobile_wrapping(self, mock_httpx):
+        inst = MagicMock()
+        inst.__enter__.return_value = inst
+        inst.__exit__.return_value = False
+        def fake_get(url, headers=None, params=None):
+            resp = MagicMock()
+            resp.status_code = 200
+            if url.endswith("/api/users/self"):
+                resp.json.return_value = {"groupSlug": "default", "householdSlug": "sanderson"}
+            elif url.endswith("/api/recipes"):
+                resp.json.return_value = {"items": [{"id": "r1", "name": "Super Long Mobile Test Recipe Name With Many Words", "slug": "long-recipe"}]}
+            else:
+                resp.json.return_value = {"items": []}
+            return resp
+        inst.get.side_effect = fake_get
+        mock_httpx.return_value = inst
+
+        c = Client()
+        c.force_login(self.user_a)
+        for url in [
+            reverse("home"),
+            reverse("budget") + "?tab=overview",
+            reverse("budget") + "?tab=savings",
+            reverse("budget") + "?tab=debt",
+            reverse("budget") + "?tab=funds",
+            reverse("settings"),
+        ]:
+            resp = c.get(url)
+            self.assertEqual(resp.status_code, 200)
+
+        r_home = c.get(reverse("home"))
+        self.assertContains(r_home, 'x-effect="drawHomePie($el)"')
+        r_budget = c.get(reverse("budget") + "?tab=overview")
+        self.assertContains(r_budget, 'x-effect="drawPie($el)"')
+        r_meals = c.get(reverse("meals"))
+        self.assertEqual(r_meals.status_code, 200)
+        self.assertContains(r_meals, "break-words whitespace-normal")
+        r_settings = c.get(reverse("settings"))
+        self.assertContains(r_settings, 'id="ai-scanner"')
 
 
 
