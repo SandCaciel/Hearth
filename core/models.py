@@ -25,6 +25,14 @@ DEFAULT_QUICK_APPS = [
     {"name": "Arcane Vault", "url": "https://arcvault.caciel.net", "badge": "AV", "color": "#A855F7"},
 ]
 
+DEFAULT_KANBAN_COLUMNS = [
+    {"id": "backlog", "label": "Backlog", "color": "#94A3B8"},
+    {"id": "todo", "label": "To Do", "color": "#38BDF8"},
+    {"id": "in_progress", "label": "In Progress", "color": "#F59E0B"},
+    {"id": "waiting", "label": "Waiting", "color": "#A855F7"},
+    {"id": "done", "label": "Done", "color": "#10B981"},
+]
+
 SCOPE_HOUSEHOLD = "household"
 SCOPE_PERSONAL = "personal"
 SCOPE_CHOICES = [
@@ -82,10 +90,27 @@ class Household(models.Model):
     default_scope = models.CharField(max_length=16, choices=SCOPE_CHOICES, default=SCOPE_HOUSEHOLD)
     enable_traffic_cameras = models.BooleanField(default=False)
     traffic_cameras_json = models.JSONField(default=list, blank=True)
+    kanban_columns_json = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ["name"]
+
+    def get_kanban_columns(self) -> list[dict]:
+        cols = []
+        seen = set()
+        for raw in (self.kanban_columns_json or []):
+            cid = str(raw.get("id") or "").strip()[:40]
+            lbl = str(raw.get("label") or cid).strip()[:40]
+            clr = str(raw.get("color") or "#F59E0B").strip()[:16]
+            if cid and cid not in seen:
+                seen.add(cid)
+                cols.append({"id": cid, "label": lbl or cid, "color": clr})
+        if not cols:
+            return [dict(c) for c in DEFAULT_KANBAN_COLUMNS]
+        if "done" not in seen:
+            cols.append({"id": "done", "label": "Done", "color": "#10B981"})
+        return cols
 
     def __str__(self) -> str:
         return self.name
@@ -175,7 +200,7 @@ class WorkItem(models.Model):
     parent = models.ForeignKey("self", on_delete=models.CASCADE, null=True, blank=True, related_name="subtasks")
     title = models.CharField(max_length=255)
     notes = models.TextField(blank=True)
-    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_TODO)
+    status = models.CharField(max_length=40, default=STATUS_TODO)
     priority = models.CharField(max_length=16, choices=PRIORITY_CHOICES, default="normal")
     start_date = models.DateField(null=True, blank=True)
     due_date = models.DateField(null=True, blank=True)
@@ -208,6 +233,12 @@ class WorkItem(models.Model):
 
     def __str__(self) -> str:
         return self.title
+
+    def get_status_display(self) -> str:
+        mapping = dict(self.STATUS_CHOICES)
+        if self.status in mapping:
+            return mapping[self.status]
+        return self.status.replace("_", " ").title()
 
     @property
     def is_completed(self) -> bool:

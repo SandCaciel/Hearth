@@ -25,9 +25,13 @@ urlpatterns = [
 
     # Task Actions
     path("tasks/create/", views.task_create_view, name="task_create"),
+    path("tasks/<int:task_id>/edit/", views.task_edit_view, name="task_edit"),
     path("tasks/<int:task_id>/complete/", views.task_complete_view, name="task_complete"),
     path("tasks/<int:task_id>/status/", views.task_status_view, name="task_status"),
     path("tasks/<int:task_id>/delete/", views.task_delete_view, name="task_delete"),
+    path("tasks/kanban/columns/add/", views.kanban_column_add_view, name="kanban_column_add"),
+    path("tasks/kanban/columns/edit/", views.kanban_column_edit_view, name="kanban_column_edit"),
+    path("tasks/kanban/columns/delete/", views.kanban_column_delete_view, name="kanban_column_delete"),
 
     # Budget, Bills, Ledger, Sinking Funds & AI Receipt Scanner
     path("budget/income/", views.update_income_view, name="update_income"),

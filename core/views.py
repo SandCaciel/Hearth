@@ -15,6 +15,7 @@ from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.text import slugify
 from django.views.decorators.http import require_POST
 
 from core.models import (
@@ -59,6 +60,12 @@ from core.services.recurrence import (
     ensure_household_debt_sync,
     sync_bill_task,
     sync_debt_bill_and_task,
+)
+from core.services.task_views import (
+    build_calendar_month,
+    build_category_groups,
+    build_gantt_data,
+    serialize_tasks_for_edit,
 )
 from core.services.traffic_cameras import WENTZVILLE_FORISTELL_CAMERAS, refresh_modot_corridor_cameras
 
@@ -302,11 +309,28 @@ def tasks_view(request: HttpRequest) -> HttpResponse:
     hh = request.active_household
     ensure_household_bill_tasks(hh)
     view_mode = request.GET.get("view", "checklist")
-    if view_mode not in ("checklist", "kanban", "gantt"):
+    if view_mode not in ("checklist", "kanban", "gantt", "calendar"):
         view_mode = "checklist"
     time_range = request.GET.get("range", "all")
+    group_by = request.GET.get("group", "category")
+    if group_by not in ("category", "date"):
+        group_by = "category"
     scope = request.GET.get("scope", "all")
     q = request.GET.get("q", "").strip().lower()
+
+    today = timezone.localdate()
+    gantt_zoom = request.GET.get("zoom", "year")
+    if gantt_zoom not in ("year", "month", "days"):
+        gantt_zoom = "year"
+    try:
+        sel_year = int(request.GET.get("year") or today.year)
+    except (TypeError, ValueError):
+        sel_year = today.year
+    try:
+        sel_month = int(request.GET.get("month") or today.month)
+    except (TypeError, ValueError):
+        sel_month = today.month
+    sel_day = request.GET.get("day", "").strip()
 
     all_items = list(
         apply_scope_filter(
@@ -326,6 +350,9 @@ def tasks_view(request: HttpRequest) -> HttpResponse:
     else:
         filtered = all_items
 
+    categories = list(BudgetCategory.objects.filter(household=hh).order_by("sort_order", "name"))
+    category_groups, empty_categories = build_category_groups(filtered, categories)
+
     grouped = {
         "overdue": [t for t in filtered if not t.is_completed and t.bucket == "overdue"],
         "today": [t for t in filtered if not t.is_completed and t.bucket == "today"],
@@ -334,30 +361,36 @@ def tasks_view(request: HttpRequest) -> HttpResponse:
         "done": [t for t in filtered if t.is_completed][:15],
     }
 
+    hh_kanban_cols = hh.get_kanban_columns()
+    valid_col_ids = {c["id"] for c in hh_kanban_cols}
+    fallback_col = next((c["id"] for c in hh_kanban_cols if c["id"] != WorkItem.STATUS_DONE), hh_kanban_cols[0]["id"])
+    tasks_by_col: dict[str, list[WorkItem]] = {c["id"]: [] for c in hh_kanban_cols}
+    for t in filtered:
+        col_key = t.status if t.status in valid_col_ids else (WorkItem.STATUS_DONE if t.is_completed else fallback_col)
+        tasks_by_col[col_key].append(t)
     kanban_cols = [
-        ("backlog", "Backlog", [t for t in filtered if t.status == WorkItem.STATUS_BACKLOG]),
-        ("todo", "To Do", [t for t in filtered if t.status == WorkItem.STATUS_TODO]),
-        ("in_progress", "In Progress", [t for t in filtered if t.status == WorkItem.STATUS_IN_PROGRESS]),
-        ("waiting", "Waiting", [t for t in filtered if t.status == WorkItem.STATUS_WAITING]),
-        ("done", "Done", [t for t in filtered if t.status == WorkItem.STATUS_DONE]),
+        (c["id"], c["label"], c["color"], tasks_by_col.get(c["id"], []))
+        for c in hh_kanban_cols
     ]
 
-    # Build 12-month Gantt data
-    today = timezone.localdate()
-    months = [{"num": m, "label": date(today.year, m, 1).strftime("%b")} for m in range(1, 13)]
-    gantt_rows = []
-    for t in filtered:
-        s = t.start_date or t.due_date or today
-        e = t.due_date or s
-        s_m = max(1, min(12, s.month if s.year == today.year else (1 if s.year < today.year else 12)))
-        e_m = max(s_m, min(12, e.month if e.year == today.year else (12 if e.year > today.year else 1)))
-        left_pct = round(((s_m - 1) / 12) * 100, 1)
-        width_pct = round(max(8.3, ((e_m - s_m + 1) / 12) * 100), 1)
-        gantt_rows.append({"task": t, "left_pct": left_pct, "width_pct": width_pct})
+    gantt = build_gantt_data(filtered, categories, gantt_zoom, sel_year, sel_month, sel_day, today)
 
-    categories = list(BudgetCategory.objects.filter(household=hh))
+    cal_events = list(
+        CalendarEvent.objects.filter(
+            household=hh,
+            start_at__year=sel_year,
+            start_at__month=sel_month,
+        ).filter(
+            Q(connection__user=request.user)
+            | Q(connection__share_with_household=True)
+            | Q(connection__isnull=True)
+        )
+    )
+    cal_data = build_calendar_month(all_items, cal_events, sel_year, sel_month, today)
+
     parents = [t for t in all_items if t.parent_id is None and not t.is_completed]
     sinking_funds = list(SinkingFund.objects.filter(household=hh))
+    tasks_map = serialize_tasks_for_edit(all_items)
 
     return render(
         request,
@@ -366,16 +399,20 @@ def tasks_view(request: HttpRequest) -> HttpResponse:
             "active_tab": "tasks",
             "view_mode": view_mode,
             "time_range": time_range,
+            "group_by": group_by,
             "scope": scope,
             "query": request.GET.get("q", ""),
             "grouped": grouped,
+            "category_groups": category_groups,
+            "empty_categories": empty_categories,
             "kanban_cols": kanban_cols,
-            "months": months,
-            "current_month": today.month,
-            "gantt_rows": gantt_rows,
+            "kanban_column_defs": hh_kanban_cols,
+            "gantt": gantt,
+            "cal_data": cal_data,
             "categories": categories,
             "parents": parents,
             "sinking_funds": sinking_funds,
+            "tasks_map": tasks_map,
             "today_iso": today.isoformat(),
         },
     )
@@ -473,11 +510,86 @@ def task_complete_view(request: HttpRequest, task_id: int) -> HttpResponse:
 
 @login_required
 @require_POST
+def task_edit_view(request: HttpRequest, task_id: int) -> HttpResponse:
+    hh = request.active_household
+    wi = get_object_or_404(WorkItem, household=hh, id=task_id)
+    title = request.POST.get("title", "").strip()
+    if title:
+        wi.title = title[:255]
+    wi.notes = request.POST.get("notes", wi.notes)
+
+    valid_statuses = {c["id"] for c in hh.get_kanban_columns()} | {WorkItem.STATUS_DONE, WorkItem.STATUS_TODO}
+    new_status = request.POST.get("status")
+    if new_status in valid_statuses:
+        wi.status = new_status
+        if new_status == WorkItem.STATUS_DONE and not wi.completed_at:
+            wi.completed_at = timezone.now()
+        elif new_status != WorkItem.STATUS_DONE:
+            wi.completed_at = None
+
+    prio = request.POST.get("priority")
+    if prio in dict(WorkItem.PRIORITY_CHOICES):
+        wi.priority = prio
+
+    if "start_date" in request.POST:
+        wi.start_date = _date_or_none(request.POST.get("start_date"))
+    if "due_date" in request.POST:
+        wi.due_date = _date_or_none(request.POST.get("due_date"))
+        if wi.due_date and not wi.start_date:
+            wi.start_date = wi.due_date
+    if "due_time" in request.POST:
+        raw_t = request.POST.get("due_time", "").strip()
+        if raw_t:
+            try:
+                wi.due_time = datetime.strptime(raw_t, "%H:%M").time()
+            except ValueError:
+                pass
+        else:
+            wi.due_time = None
+
+    if "rrule" in request.POST:
+        rrule = request.POST.get("rrule", "")
+        if rrule in dict(WorkItem.RRULE_CHOICES):
+            wi.rrule = rrule
+
+    if "estimated_cost" in request.POST:
+        wi.estimated_cost = _decimal_or_none(request.POST.get("estimated_cost"))
+
+    cat_id = request.POST.get("budget_category_id")
+    if cat_id is not None:
+        wi.budget_category = BudgetCategory.objects.filter(household=hh, id=cat_id).first() if cat_id else None
+
+    parent_id = request.POST.get("parent_id")
+    if parent_id is not None:
+        if parent_id and str(wi.id) != str(parent_id):
+            wi.parent = WorkItem.objects.filter(household=hh, id=parent_id).first()
+        elif not parent_id:
+            wi.parent = None
+
+    scope = request.POST.get("scope")
+    if scope in (SCOPE_HOUSEHOLD, SCOPE_PERSONAL):
+        wi.scope = scope
+
+    wi.sync_to_google_calendar = request.POST.get("sync_to_google_calendar") == "on"
+    wi.save()
+
+    if wi.sync_to_google_calendar and wi.due_date:
+        push_work_item_to_google(wi)
+    elif not wi.sync_to_google_calendar and wi.google_event_id:
+        delete_work_item_from_google(wi)
+
+    messages.success(request, f"Updated '{wi.title}'.")
+    return redirect(request.POST.get("next") or reverse("tasks"))
+
+
+@login_required
+@require_POST
 def task_status_view(request: HttpRequest, task_id: int) -> HttpResponse:
     hh = request.active_household
     wi = get_object_or_404(WorkItem, household=hh, id=task_id)
     new_status = request.POST.get("status", WorkItem.STATUS_TODO)
-    if new_status in dict(WorkItem.STATUS_CHOICES):
+    valid_statuses = {c["id"] for c in hh.get_kanban_columns()} | {WorkItem.STATUS_DONE, WorkItem.STATUS_TODO}
+    if new_status in valid_statuses:
         wi.status = new_status
         wi.completed_at = timezone.now() if new_status == WorkItem.STATUS_DONE else None
         wi.save(update_fields=["status", "completed_at"])
@@ -485,6 +597,92 @@ def task_status_view(request: HttpRequest, task_id: int) -> HttpResponse:
     if request.headers.get("HX-Request"):
         return HttpResponse(status=204)
     return redirect(request.POST.get("next") or reverse("tasks") + "?view=kanban")
+
+
+@login_required
+@require_POST
+def kanban_column_add_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    label = request.POST.get("label", "").strip()
+    color = request.POST.get("color", "#38BDF8").strip() or "#38BDF8"
+    next_url = request.POST.get("next") or (reverse("tasks") + "?view=kanban")
+    if not label:
+        messages.error(request, "Column name is required.")
+        return redirect(next_url)
+
+    cols = hh.get_kanban_columns()
+    existing_ids = {c["id"] for c in cols}
+    base_slug = slugify(label).replace("-", "_")[:32] or "column"
+    cid = base_slug
+    counter = 2
+    while cid in existing_ids:
+        cid = f"{base_slug[:28]}_{counter}"
+        counter += 1
+
+    new_col = {"id": cid, "label": label[:40], "color": color[:16]}
+    done_idx = next((i for i, c in enumerate(cols) if c["id"] == WorkItem.STATUS_DONE), len(cols))
+    cols.insert(done_idx, new_col)
+    hh.kanban_columns_json = cols
+    hh.save(update_fields=["kanban_columns_json"])
+    messages.success(request, f"Added Kanban column '{label}'.")
+    return redirect(next_url)
+
+
+@login_required
+@require_POST
+def kanban_column_edit_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    col_id = request.POST.get("col_id", "").strip()
+    move = request.POST.get("move", "").strip()
+    next_url = request.POST.get("next") or (reverse("tasks") + "?view=kanban")
+    cols = hh.get_kanban_columns()
+    idx = next((i for i, c in enumerate(cols) if c["id"] == col_id), None)
+    if idx is None:
+        return redirect(next_url)
+
+    label = request.POST.get("label", "").strip()
+    if label:
+        cols[idx]["label"] = label[:40]
+    color = request.POST.get("color", "").strip()
+    if color:
+        cols[idx]["color"] = color[:16]
+
+    if move == "left" and idx > 0:
+        cols[idx - 1], cols[idx] = cols[idx], cols[idx - 1]
+    elif move == "right" and idx < len(cols) - 1:
+        cols[idx + 1], cols[idx] = cols[idx], cols[idx + 1]
+
+    hh.kanban_columns_json = cols
+    hh.save(update_fields=["kanban_columns_json"])
+    messages.success(request, f"Updated column '{cols[idx if not move else (idx - 1 if move == 'left' and idx > 0 else min(len(cols) - 1, idx + 1))]['label']}'.")
+    return redirect(next_url)
+
+
+@login_required
+@require_POST
+def kanban_column_delete_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    col_id = request.POST.get("col_id", "").strip()
+    next_url = request.POST.get("next") or (reverse("tasks") + "?view=kanban")
+    if col_id == WorkItem.STATUS_DONE:
+        messages.error(request, "Cannot remove the Done column.")
+        return redirect(next_url)
+
+    cols = hh.get_kanban_columns()
+    if len(cols) <= 2:
+        messages.error(request, "Keep at least two Kanban columns.")
+        return redirect(next_url)
+
+    new_cols = [c for c in cols if c["id"] != col_id]
+    if len(new_cols) == len(cols):
+        return redirect(next_url)
+
+    fallback = next((c["id"] for c in new_cols if c["id"] != WorkItem.STATUS_DONE), new_cols[0]["id"])
+    WorkItem.objects.filter(household=hh, status=col_id).update(status=fallback)
+    hh.kanban_columns_json = new_cols
+    hh.save(update_fields=["kanban_columns_json"])
+    messages.info(request, "Removed Kanban column and moved its tasks.")
+    return redirect(next_url)
 
 
 @login_required
@@ -853,7 +1051,7 @@ def category_create_view(request: HttpRequest) -> HttpResponse:
             defaults={"monthly_cap": cap, "annual_cap": annual, "color": color, "mealie_linked": mealie_linked},
         )
         messages.success(request, f"Saved category '{name}'.")
-    return redirect(reverse("budget") + "?tab=categories")
+    return redirect(request.POST.get("next") or (reverse("budget") + "?tab=categories"))
 
 
 @login_required

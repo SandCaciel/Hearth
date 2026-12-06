@@ -1038,5 +1038,128 @@ class HearthTestSuite(TestCase):
         self.assertEqual(r2.status_code, 200)
         self.assertEqual(r2.json()["savings_balance"], 400.0)
 
+    def test_task_edit_category_grouping_and_add_category_from_tasks(self):
+        c = Client()
+        c.force_login(self.user_a)
+        cat_auto = BudgetCategory.objects.get(household=self.sanderson, name="Auto Maintenance")
+
+        wi = WorkItem.objects.create(
+            household=self.sanderson,
+            owner=self.user_a,
+            scope=SCOPE_HOUSEHOLD,
+            title="Oil Change",
+            status=WorkItem.STATUS_TODO,
+            due_date=date(2026, 12, 10),
+        )
+        r_edit = c.post(
+            reverse("task_edit", args=[wi.id]),
+            {
+                "title": "Full Synthetic Oil Change",
+                "notes": "Bring coupon",
+                "status": "in_progress",
+                "priority": "high",
+                "start_date": "2026-12-08",
+                "due_date": "2026-12-12",
+                "due_time": "09:30",
+                "rrule": "quarterly",
+                "estimated_cost": "75.50",
+                "budget_category_id": str(cat_auto.id),
+                "scope": SCOPE_PERSONAL,
+                "next": "/tasks/?view=checklist",
+            },
+        )
+        self.assertEqual(r_edit.status_code, 302)
+        wi.refresh_from_db()
+        self.assertEqual(wi.title, "Full Synthetic Oil Change")
+        self.assertEqual(wi.notes, "Bring coupon")
+        self.assertEqual(wi.status, "in_progress")
+        self.assertEqual(wi.priority, "high")
+        self.assertEqual(wi.start_date, date(2026, 12, 8))
+        self.assertEqual(wi.due_date, date(2026, 12, 12))
+        self.assertEqual(wi.due_time.strftime("%H:%M"), "09:30")
+        self.assertEqual(wi.rrule, "quarterly")
+        self.assertEqual(wi.estimated_cost, Decimal("75.50"))
+        self.assertEqual(wi.budget_category, cat_auto)
+        self.assertEqual(wi.scope, SCOPE_PERSONAL)
+
+        # Marking done via edit sets completed_at
+        c.post(reverse("task_edit", args=[wi.id]), {"title": wi.title, "status": "done"})
+        wi.refresh_from_db()
+        self.assertIsNotNone(wi.completed_at)
+
+        # Add Category directly from Tasks redirects back to Tasks
+        r_cat = c.post(
+            reverse("category_create"),
+            {"name": "Garage Workshop", "monthly_cap": "150", "color": "#22C55E", "next": "/tasks/?view=checklist"},
+        )
+        self.assertEqual(r_cat.status_code, 302)
+        self.assertEqual(r_cat.url, "/tasks/?view=checklist")
+        self.assertTrue(BudgetCategory.objects.filter(household=self.sanderson, name="Garage Workshop").exists())
+
+        # Checklist grouped by category renders category section & Edit button
+        r_list = c.get(reverse("tasks") + "?view=checklist&group=category")
+        self.assertEqual(r_list.status_code, 200)
+        self.assertContains(r_list, "Auto Maintenance")
+        self.assertContains(r_list, "Full Synthetic Oil Change")
+        self.assertContains(r_list, "openEdit(")
+
+    def test_kanban_columns_crud_and_custom_status_assignment(self):
+        c = Client()
+        c.force_login(self.user_a)
+
+        # Add custom column "Blocked"
+        r_add = c.post(reverse("kanban_column_add"), {"label": "Blocked", "color": "#EF4444"})
+        self.assertEqual(r_add.status_code, 302)
+        self.sanderson.refresh_from_db()
+        cols = self.sanderson.get_kanban_columns()
+        self.assertTrue(any(col["id"] == "blocked" and col["label"] == "Blocked" for col in cols))
+
+        # Rename & reorder column
+        c.post(reverse("kanban_column_edit"), {"col_id": "blocked", "label": "Blocked / Stuck", "color": "#DC2626", "move": "left"})
+        self.sanderson.refresh_from_db()
+        cols = self.sanderson.get_kanban_columns()
+        self.assertTrue(any(col["id"] == "blocked" and col["label"] == "Blocked / Stuck" for col in cols))
+
+        # Move a task into custom column
+        wi = WorkItem.objects.create(household=self.sanderson, owner=self.user_a, title="Permit Approval", status="todo")
+        c.post(reverse("task_status", args=[wi.id]), {"status": "blocked"})
+        wi.refresh_from_db()
+        self.assertEqual(wi.status, "blocked")
+
+        # Cannot delete "done", deleting "blocked" migrates task cleanly
+        c.post(reverse("kanban_column_delete"), {"col_id": "done"})
+        self.sanderson.refresh_from_db()
+        self.assertTrue(any(col["id"] == "done" for col in self.sanderson.get_kanban_columns()))
+
+        c.post(reverse("kanban_column_delete"), {"col_id": "blocked"})
+        self.sanderson.refresh_from_db()
+        self.assertFalse(any(col["id"] == "blocked" for col in self.sanderson.get_kanban_columns()))
+        wi.refresh_from_db()
+        self.assertNotEqual(wi.status, "blocked")
+
+    def test_gantt_zoom_levels_and_calendar_view(self):
+        cat = BudgetCategory.objects.get(household=self.sanderson, name="Home & Yard")
+        WorkItem.objects.create(
+            household=self.sanderson,
+            owner=self.user_a,
+            title="Deck Stain",
+            budget_category=cat,
+            start_date=date(2026, 12, 5),
+            due_date=date(2026, 12, 9),
+            estimated_cost=Decimal("120.00"),
+        )
+        c = Client()
+        c.force_login(self.user_a)
+
+        for url, marker in [
+            (reverse("tasks") + "?view=gantt&zoom=year&year=2026", "Deck Stain"),
+            (reverse("tasks") + "?view=gantt&zoom=month&year=2026&month=12", "December 2026"),
+            (reverse("tasks") + "?view=gantt&zoom=days&day=2026-12-06", "Dec 06"),
+            (reverse("tasks") + "?view=calendar&year=2026&month=12", "hearth-cal-days"),
+        ]:
+            resp = c.get(url)
+            self.assertEqual(resp.status_code, 200)
+            self.assertContains(resp, marker)
+
 
 

@@ -151,6 +151,16 @@ class HouseholdPatch(Schema):
     monthly_income: Optional[Decimal] = None
 
 
+class KanbanColumnIn(Schema):
+    id: str
+    label: str
+    color: str = "#F59E0B"
+
+
+class KanbanColumnsUpdateIn(Schema):
+    columns: list[KanbanColumnIn]
+
+
 class CategoryIn(Schema):
     name: str
     monthly_cap: Decimal = Decimal("250.00")
@@ -454,6 +464,32 @@ def update_task(request, task_id: int, payload: TaskPatch):
     item.save()
     push_work_item_to_google(item)
     return _serialize_task(item)
+
+
+@api.get("/kanban/columns", auth=SessionOrBearerAuth())
+def list_kanban_columns(request):
+    _, hh = _resolve_context(request)
+    return hh.get_kanban_columns()
+
+
+@api.put("/kanban/columns", auth=SessionOrBearerAuth())
+def replace_kanban_columns(request, payload: KanbanColumnsUpdateIn):
+    _, hh = _resolve_context(request, require_write=True)
+    cleaned = []
+    seen = set()
+    for c in payload.columns:
+        cid = c.id.strip().lower().replace(" ", "_")[:40]
+        if not cid or cid in seen:
+            continue
+        seen.add(cid)
+        cleaned.append({"id": cid, "label": (c.label.strip() or cid)[:40], "color": (c.color.strip() or "#F59E0B")[:16]})
+    if not cleaned:
+        raise HttpError(400, "At least one column is required")
+    if "done" not in seen:
+        cleaned.append({"id": "done", "label": "Done", "color": "#10B981"})
+    hh.kanban_columns_json = cleaned
+    hh.save(update_fields=["kanban_columns_json"])
+    return hh.get_kanban_columns()
 
 
 @api.post("/tasks/{task_id}/complete", auth=SessionOrBearerAuth())
