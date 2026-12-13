@@ -58,16 +58,20 @@
     .tabular-nums { font-variant-numeric: tabular-nums; }
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .hearth-scroll::-webkit-scrollbar { width: 5px; height: 5px; }
+    .hearth-scroll::-webkit-scrollbar-track { background: transparent; }
+    .hearth-scroll::-webkit-scrollbar-thumb { background: var(--h-border); border-radius: 9999px; }
+    .hearth-scroll { scrollbar-width: thin; scrollbar-color: var(--h-border) transparent; }
     [x-cloak] { display: none !important; }
   </style>
 </head>
-<body class="{% if hearth_theme == 'light' %}hearth-light{% else %}hearth-dark{% endif %} min-h-screen antialiased flex flex-col md:flex-row overflow-x-hidden">
+<body x-data="{ mobileNavOpen: false }" class="{% if hearth_theme == 'light' %}hearth-light{% else %}hearth-dark{% endif %} min-h-screen antialiased flex flex-col md:flex-row overflow-x-hidden">
 
   {% if user.is_authenticated and active_household %}
   <!-- Desktop Left Sidebar -->
-  <aside class="hidden md:flex md:w-60 md:flex-col md:justify-between border-r h-border p-4 sticky top-0 h-screen" style="background:var(--h-card);">
-    <div class="space-y-5">
-      <div class="flex items-center justify-between gap-2">
+  <aside class="hidden md:flex md:w-64 md:flex-col md:justify-between border-r h-border p-4 sticky top-0 h-screen overflow-hidden" style="background:var(--h-card);">
+    <div class="flex flex-col flex-1 min-h-0 gap-4">
+      <div class="flex items-center justify-between gap-2 flex-shrink-0">
         <a href="{% url 'home' %}" class="flex items-center gap-2 font-semibold text-base">
           <span class="w-7 h-7 rounded-lg flex items-center justify-center" style="background:var(--h-amber-soft);color:var(--h-amber);">
             <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M12 14c-1.5 1.3-2 2.4-2 3.3a2 2 0 0 0 4 0c0-.9-.5-2-2-3.3z"/></svg>
@@ -77,7 +81,7 @@
       </div>
 
       <!-- Household Switcher -->
-      <div class="relative" x-data="{ open: false }">
+      <div class="relative flex-shrink-0" x-data="{ open: false }">
         <button @click="open = !open" type="button" class="w-full px-3 py-2 rounded-xl h-card-alt text-xs font-semibold flex items-center justify-between">
           <span class="truncate">{{ active_household.name }}</span>
           <span class="h-muted">▾</span>
@@ -106,19 +110,12 @@
         </div>
       </div>
 
-      <nav class="space-y-1 text-sm font-medium">
-        <a href="{% url 'home' %}" class="flex items-center gap-2.5 px-3 py-2 rounded-xl transition" style="{% if active_tab == 'home' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">🏠 <span>Home</span></a>
-        <a href="{% url 'tasks' %}" class="flex items-center gap-2.5 px-3 py-2 rounded-xl transition" style="{% if active_tab == 'tasks' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">✓ <span>Tasks</span></a>
-        <a href="{% url 'budget' %}" class="flex items-center gap-2.5 px-3 py-2 rounded-xl transition" style="{% if active_tab == 'budget' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">💰 <span>Budget</span></a>
-        <a href="{% url 'meals' %}" class="flex items-center gap-2.5 px-3 py-2 rounded-xl transition" style="{% if active_tab == 'meals' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">🍳 <span>Meals</span></a>
-        {% if active_household.enable_traffic_cameras %}
-        <a href="{% url 'traffic' %}" class="flex items-center gap-2.5 px-3 py-2 rounded-xl transition" style="color:var(--h-sky);">📹 <span>Traffic Cams</span></a>
-        {% endif %}
-        <a href="{% url 'settings' %}" class="flex items-center gap-2.5 px-3 py-2 rounded-xl transition" style="{% if active_tab == 'more' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">☰ <span>Settings</span></a>
-      </nav>
+      <div class="flex-1 min-h-0 overflow-y-auto hearth-scroll pr-1">
+        {% include "core/_sidebar_nav.html" %}
+      </div>
     </div>
 
-    <div class="space-y-2 pt-3 border-t h-border text-xs">
+    <div class="space-y-2 pt-3 border-t h-border text-xs flex-shrink-0">
       <form method="post" action="{% url 'toggle_theme' %}">
         {% csrf_token %}
         <input type="hidden" name="next" value="{{ request.get_full_path }}" />
@@ -129,6 +126,37 @@
       <a href="/api/v1/docs" target="_blank" class="block px-3 py-1 h-muted hover:underline">OpenAPI Docs ↗</a>
     </div>
   </aside>
+
+  <!-- Mobile Slide-Over Sidebar Drawer -->
+  <div x-show="mobileNavOpen" x-cloak class="md:hidden fixed inset-0 z-50 flex">
+    <div @click="mobileNavOpen = false" class="fixed inset-0 bg-black/60 backdrop-blur-xs"></div>
+    <aside class="relative z-10 w-72 max-w-[85vw] h-full flex flex-col justify-between border-r h-border p-4 shadow-2xl overflow-hidden" style="background:var(--h-card);">
+      <div class="flex flex-col flex-1 min-h-0 gap-4">
+        <div class="flex items-center justify-between gap-2 flex-shrink-0">
+          <a href="{% url 'home' %}" @click="mobileNavOpen = false" class="flex items-center gap-2 font-semibold text-base">
+            <span class="w-7 h-7 rounded-lg flex items-center justify-center" style="background:var(--h-amber-soft);color:var(--h-amber);">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M12 14c-1.5 1.3-2 2.4-2 3.3a2 2 0 0 0 4 0c0-.9-.5-2-2-3.3z"/></svg>
+            </span>
+            <span>Hearth</span>
+          </a>
+          <button type="button" @click="mobileNavOpen = false" aria-label="Close navigation menu" class="w-8 h-8 rounded-lg h-card-alt flex items-center justify-center text-sm h-muted">✕</button>
+        </div>
+        <div class="flex-1 min-h-0 overflow-y-auto hearth-scroll pr-1">
+          {% include "core/_sidebar_nav.html" %}
+        </div>
+      </div>
+      <div class="space-y-2 pt-3 border-t h-border text-xs flex-shrink-0">
+        <form method="post" action="{% url 'toggle_theme' %}">
+          {% csrf_token %}
+          <input type="hidden" name="next" value="{{ request.get_full_path }}" />
+          <button type="submit" class="w-full py-1.5 px-3 rounded-lg h-card-alt text-left h-muted hover:opacity-85">
+            {% if hearth_theme == 'light' %}🌙 Dark Mode{% else %}☀ Light Mode{% endif %}
+          </button>
+        </form>
+        <a href="/api/v1/docs" target="_blank" class="block px-3 py-1 h-muted hover:underline">OpenAPI Docs ↗</a>
+      </div>
+    </aside>
+  </div>
   {% endif %}
 
   <!-- Main Column -->
@@ -137,7 +165,8 @@
     <!-- Top Header -->
     <header class="h-nav border-b px-3 sm:px-4 py-2.5 sticky top-0 z-20 flex items-center justify-between gap-2 max-w-full">
       <div class="flex items-center gap-2 md:hidden relative min-w-0" x-data="{ open: false }">
-        <button @click="open = !open" type="button" class="px-3 py-1.5 rounded-full h-card-alt text-xs font-semibold flex items-center gap-1.5 max-w-[200px]">
+        <button @click="mobileNavOpen = true" type="button" aria-label="Open navigation menu" class="w-8 h-8 rounded-full h-card-alt flex items-center justify-center text-sm flex-shrink-0">☰</button>
+        <button @click="open = !open" type="button" class="px-3 py-1.5 rounded-full h-card-alt text-xs font-semibold flex items-center gap-1.5 max-w-[180px]">
           <span style="color:var(--h-amber);">🏠</span>
           <span class="truncate">{{ active_household.name }}</span>
           <span class="h-muted">▾</span>

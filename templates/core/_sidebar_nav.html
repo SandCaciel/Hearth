@@ -1,0 +1,192 @@
+<nav
+  class="space-y-1 text-sm font-medium"
+  x-data="{
+    openTasks: {% if active_tab == 'tasks' %}true{% else %}false{% endif %},
+    openBudget: {% if active_tab == 'budget' %}true{% else %}false{% endif %},
+    openMeals: {% if active_tab == 'meals' %}true{% else %}false{% endif %},
+    openSettings: {% if active_tab == 'more' %}true{% else %}false{% endif %}
+  }"
+>
+  <!-- Home -->
+  <a href="{% url 'home' %}"
+     @click="mobileNavOpen = false"
+     class="flex items-center gap-2.5 px-3 py-2 rounded-xl transition hover:opacity-90"
+     style="{% if active_tab == 'home' and request.path != '/traffic/' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">
+    <span>🏠</span><span>Home</span>
+  </a>
+
+  <!-- Tasks + Scrollable Subcategories -->
+  <div>
+    <div class="flex items-center gap-1">
+      <a href="{% url 'tasks' %}"
+         @click="mobileNavOpen = false"
+         class="flex-1 flex items-center gap-2.5 px-3 py-2 rounded-xl transition hover:opacity-90 min-w-0"
+         style="{% if active_tab == 'tasks' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">
+        <span>✓</span><span class="truncate">Tasks</span>
+      </a>
+      <button type="button"
+              @click="openTasks = !openTasks"
+              aria-label="Toggle Tasks subcategories"
+              class="px-2 py-2 rounded-xl text-xs h-muted hover:opacity-90 flex-shrink-0 transition"
+              :class="openTasks ? 'rotate-180' : ''">
+        ▾
+      </button>
+    </div>
+    <div x-show="openTasks" x-cloak class="max-h-44 overflow-y-auto hearth-scroll pl-3 ml-3 border-l h-border space-y-0.5 mt-1 pr-1">
+      <a href="{% url 'tasks' %}?view=checklist"
+         @click="mobileNavOpen = false"
+         class="flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition hover:opacity-90"
+         style="{% if active_tab == 'tasks' and view_mode == 'checklist' %}background:var(--h-amber-soft);color:var(--h-amber);font-weight:600;{% else %}color:var(--h-muted);{% endif %}">
+        <span>☑️ Checklist</span>
+      </a>
+      <a href="{% url 'tasks' %}?view=kanban"
+         @click="mobileNavOpen = false"
+         class="flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition hover:opacity-90"
+         style="{% if active_tab == 'tasks' and view_mode == 'kanban' %}background:var(--h-amber-soft);color:var(--h-amber);font-weight:600;{% else %}color:var(--h-muted);{% endif %}">
+        <span>🗂️ Kanban</span>
+      </a>
+      <a href="{% url 'tasks' %}?view=gantt"
+         @click="mobileNavOpen = false"
+         class="flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition hover:opacity-90"
+         style="{% if active_tab == 'tasks' and view_mode == 'gantt' %}background:var(--h-amber-soft);color:var(--h-amber);font-weight:600;{% else %}color:var(--h-muted);{% endif %}">
+        <span>📊 Gantt Roadmap</span>
+      </a>
+      <a href="{% url 'tasks' %}?view=calendar"
+         @click="mobileNavOpen = false"
+         class="flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition hover:opacity-90"
+         style="{% if active_tab == 'tasks' and view_mode == 'calendar' %}background:var(--h-amber-soft);color:var(--h-amber);font-weight:600;{% else %}color:var(--h-muted);{% endif %}">
+        <span>📅 Calendar</span>
+      </a>
+    </div>
+  </div>
+
+  <!-- Budget + Scrollable Subcategories -->
+  <div>
+    <div class="flex items-center gap-1">
+      <a href="{% url 'budget' %}"
+         @click="mobileNavOpen = false"
+         class="flex-1 flex items-center gap-2.5 px-3 py-2 rounded-xl transition hover:opacity-90 min-w-0"
+         style="{% if active_tab == 'budget' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">
+        <span>💰</span><span class="truncate">Budget</span>
+      </a>
+      <button type="button"
+              @click="openBudget = !openBudget"
+              aria-label="Toggle Budget subcategories"
+              class="px-2 py-2 rounded-xl text-xs h-muted hover:opacity-90 flex-shrink-0 transition"
+              :class="openBudget ? 'rotate-180' : ''">
+        ▾
+      </button>
+    </div>
+    <div x-show="openBudget" x-cloak class="max-h-44 overflow-y-auto hearth-scroll pl-3 ml-3 border-l h-border space-y-0.5 mt-1 pr-1">
+      <a href="{% url 'budget' %}?tab=overview"
+         @click="mobileNavOpen = false"
+         class="flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition hover:opacity-90"
+         style="{% if active_tab == 'budget' and sub_tab == 'overview' %}background:var(--h-amber-soft);color:var(--h-amber);font-weight:600;{% else %}color:var(--h-muted);{% endif %}">
+        <span>📈 Overview</span>
+      </a>
+      <a href="{% url 'budget' %}?tab=bills"
+         @click="mobileNavOpen = false"
+         class="flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition hover:opacity-90"
+         style="{% if active_tab == 'budget' and sub_tab == 'bills' %}background:var(--h-amber-soft);color:var(--h-amber);font-weight:600;{% else %}color:var(--h-muted);{% endif %}">
+        <span>💳 Bills</span>
+      </a>
+      <a href="{% url 'budget' %}?tab=categories"
+         @click="mobileNavOpen = false"
+         class="flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition hover:opacity-90"
+         style="{% if active_tab == 'budget' and sub_tab == 'categories' %}background:var(--h-amber-soft);color:var(--h-amber);font-weight:600;{% else %}color:var(--h-muted);{% endif %}">
+        <span>🏷️ Categories</span>
+      </a>
+      <a href="{% url 'budget' %}?tab=ledger"
+         @click="mobileNavOpen = false"
+         class="flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition hover:opacity-90"
+         style="{% if active_tab == 'budget' and sub_tab == 'ledger' %}background:var(--h-amber-soft);color:var(--h-amber);font-weight:600;{% else %}color:var(--h-muted);{% endif %}">
+        <span>🧾 Ledger</span>
+      </a>
+      <a href="{% url 'budget' %}?tab=savings"
+         @click="mobileNavOpen = false"
+         class="flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition hover:opacity-90"
+         style="{% if active_tab == 'budget' and sub_tab == 'savings' %}background:var(--h-amber-soft);color:var(--h-amber);font-weight:600;{% else %}color:var(--h-muted);{% endif %}">
+        <span>🛟 Savings</span>
+      </a>
+      <a href="{% url 'budget' %}?tab=debt"
+         @click="mobileNavOpen = false"
+         class="flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition hover:opacity-90"
+         style="{% if active_tab == 'budget' and sub_tab == 'debt' %}background:var(--h-amber-soft);color:var(--h-amber);font-weight:600;{% else %}color:var(--h-muted);{% endif %}">
+        <span>🏦 Debt</span>
+      </a>
+      <a href="{% url 'budget' %}?tab=vehicles"
+         @click="mobileNavOpen = false"
+         class="flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition hover:opacity-90"
+         style="{% if active_tab == 'budget' and sub_tab == 'vehicles' %}background:var(--h-amber-soft);color:var(--h-amber);font-weight:600;{% else %}color:var(--h-muted);{% endif %}">
+        <span>🚗 Vehicles</span>
+      </a>
+    </div>
+  </div>
+
+  <!-- Meals + Scrollable Subcategories -->
+  <div>
+    <div class="flex items-center gap-1">
+      <a href="{% url 'meals' %}"
+         @click="mobileNavOpen = false"
+         class="flex-1 flex items-center gap-2.5 px-3 py-2 rounded-xl transition hover:opacity-90 min-w-0"
+         style="{% if active_tab == 'meals' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">
+        <span>🍳</span><span class="truncate">Meals</span>
+      </a>
+      <button type="button"
+              @click="openMeals = !openMeals"
+              aria-label="Toggle Meals subcategories"
+              class="px-2 py-2 rounded-xl text-xs h-muted hover:opacity-90 flex-shrink-0 transition"
+              :class="openMeals ? 'rotate-180' : ''">
+        ▾
+      </button>
+    </div>
+    <div x-show="openMeals" x-cloak class="max-h-44 overflow-y-auto hearth-scroll pl-3 ml-3 border-l h-border space-y-0.5 mt-1 pr-1">
+      <a href="{% url 'meals' %}#recipes"
+         @click="mobileNavOpen = false"
+         class="block px-2.5 py-1.5 rounded-lg text-xs h-muted transition hover:opacity-90">
+        🍽️ Recipes &amp; Meal Plan
+      </a>
+      <a href="{% url 'meals' %}#shopping-lists"
+         @click="mobileNavOpen = false"
+         class="block px-2.5 py-1.5 rounded-lg text-xs h-muted transition hover:opacity-90">
+        🛒 Shopping Lists
+      </a>
+    </div>
+  </div>
+
+  {% if active_household.enable_traffic_cameras %}
+  <a href="{% url 'traffic' %}"
+     @click="mobileNavOpen = false"
+     class="flex items-center gap-2.5 px-3 py-2 rounded-xl transition hover:opacity-90"
+     style="{% if request.path == '/traffic/' %}background:var(--h-sky-soft);color:var(--h-sky);{% else %}color:var(--h-sky);{% endif %}">
+    <span>📹</span><span>Traffic Cams</span>
+  </a>
+  {% endif %}
+
+  <!-- Settings + Scrollable Subcategories -->
+  <div>
+    <div class="flex items-center gap-1">
+      <a href="{% url 'settings' %}"
+         @click="mobileNavOpen = false"
+         class="flex-1 flex items-center gap-2.5 px-3 py-2 rounded-xl transition hover:opacity-90 min-w-0"
+         style="{% if active_tab == 'more' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">
+        <span>☰</span><span class="truncate">Settings</span>
+      </a>
+      <button type="button"
+              @click="openSettings = !openSettings"
+              aria-label="Toggle Settings subcategories"
+              class="px-2 py-2 rounded-xl text-xs h-muted hover:opacity-90 flex-shrink-0 transition"
+              :class="openSettings ? 'rotate-180' : ''">
+        ▾
+      </button>
+    </div>
+    <div x-show="openSettings" x-cloak class="max-h-44 overflow-y-auto hearth-scroll pl-3 ml-3 border-l h-border space-y-0.5 mt-1 pr-1">
+      <a href="{% url 'settings' %}#apps" @click="mobileNavOpen = false" class="block px-2.5 py-1.5 rounded-lg text-xs h-muted transition hover:opacity-90">🧩 Quick Apps</a>
+      <a href="{% url 'settings' %}#mealie" @click="mobileNavOpen = false" class="block px-2.5 py-1.5 rounded-lg text-xs h-muted transition hover:opacity-90">🍲 Mealie Sync</a>
+      <a href="{% url 'settings' %}#ai-scanner" @click="mobileNavOpen = false" class="block px-2.5 py-1.5 rounded-lg text-xs h-muted transition hover:opacity-90">📸 AI Receipt Scanner</a>
+      <a href="{% url 'settings' %}#gcal" @click="mobileNavOpen = false" class="block px-2.5 py-1.5 rounded-lg text-xs h-muted transition hover:opacity-90">📅 Google Calendar</a>
+      <a href="{% url 'settings' %}#notifications" @click="mobileNavOpen = false" class="block px-2.5 py-1.5 rounded-lg text-xs h-muted transition hover:opacity-90">🔔 Notifications</a>
+      <a href="{% url 'settings' %}#api-keys" @click="mobileNavOpen = false" class="block px-2.5 py-1.5 rounded-lg text-xs h-muted transition hover:opacity-90">🔑 API Keys</a>
+    </div>
+  </div>
+</nav>

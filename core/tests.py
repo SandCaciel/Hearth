@@ -1390,6 +1390,46 @@ class HearthTestSuite(TestCase):
         finally:
             shutil.rmtree(tmp_media, ignore_errors=True)
 
+    def test_sidebar_scrollable_subcategory_menus_and_anchors(self):
+        c = Client()
+        c.force_login(self.user_a)
+
+        home_resp = c.get(reverse("home"))
+        self.assertEqual(home_resp.status_code, 200)
+        self.assertContains(home_resp, "hearth-scroll")
+        self.assertContains(home_resp, "mobileNavOpen")
+        for expected in (
+            "?view=checklist",
+            "?view=kanban",
+            "?view=gantt",
+            "?view=calendar",
+            "?tab=overview",
+            "?tab=bills",
+            "?tab=categories",
+            "?tab=ledger",
+            "?tab=savings",
+            "?tab=debt",
+            "?tab=vehicles",
+            "#recipes",
+            "#shopping-lists",
+            "#apps",
+            "#gcal",
+            "#notifications",
+            "#api-keys",
+        ):
+            self.assertContains(home_resp, expected)
+
+        meals_resp = c.get(reverse("meals"))
+        self.assertEqual(meals_resp.status_code, 200)
+        self.assertContains(meals_resp, 'id="recipes"')
+        self.assertContains(meals_resp, 'id="shopping-lists"')
+
+        settings_resp = c.get(reverse("settings"))
+        self.assertEqual(settings_resp.status_code, 200)
+        self.assertContains(settings_resp, 'id="notifications"')
+        self.assertContains(settings_resp, 'id="api-keys"')
+
+
 
 
 

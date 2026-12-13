@@ -194,7 +194,7 @@
   </section>
 
   <!-- Mobile Push & Discord Notifications -->
-  <section class="h-card rounded-2xl p-4 space-y-3" x-data="{ pushStatus: '{{ push_sub_count }} device(s) subscribed' }">
+  <section id="notifications" class="h-card rounded-2xl p-4 space-y-3" x-data="{ pushStatus: '{{ push_sub_count }} device(s) subscribed' }">
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
       <div>
         <span class="text-xs font-semibold uppercase tracking-wider h-muted">Mobile Push &amp; Discord Alerts</span>
@@ -225,7 +225,7 @@
   </section>
 
   <!-- Scoped API Keys & OpenAPI Docs -->
-  <section class="h-card rounded-2xl p-4 space-y-3">
+  <section id="api-keys" class="h-card rounded-2xl p-4 space-y-3">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <span class="text-xs font-semibold uppercase tracking-wider h-muted">OpenAPI 3.1 &amp; Local AI Keys</span>
       <a href="/api/v1/docs" target="_blank" class="text-xs font-mono" style="color:var(--h-sky);">/api/v1/docs ↗</a>
