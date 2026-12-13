@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import tempfile
 from datetime import date, timedelta
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
@@ -25,7 +27,11 @@ from core.models import (
     Transaction,
     User,
     DashboardPreference,
+    Vehicle,
+    VehicleMaintenanceEntry,
+    VehicleMonthlyLog,
     WorkItem,
+    WorkItemAttachment,
     generate_api_key_token,
     seed_household_defaults,
 )
@@ -1160,6 +1166,230 @@ class HearthTestSuite(TestCase):
             resp = c.get(url)
             self.assertEqual(resp.status_code, 200)
             self.assertContains(resp, marker)
+
+    def test_vehicle_log_maintenance_budget_and_task_sync(self):
+        roommate = User.objects.create_user(
+            username="roommate", email="roommate@example.com", password="pw", is_approved=True
+        )
+        HouseholdMembership.objects.create(
+            user=roommate, household=self.sanderson, role="member", is_default=True
+        )
+
+        c_a = Client()
+        c_a.force_login(self.user_a)
+        c_r = Client()
+        c_r.force_login(roommate)
+
+        # Create a household vehicle and a personal vehicle owned by user_a
+        resp = c_a.post(
+            reverse("vehicle_create"),
+            {
+                "name": "Chevy Astro",
+                "year": "2004",
+                "make": "Chevy",
+                "model_name": "Astro",
+                "vehicle_type": Vehicle.TYPE_VAN,
+                "current_mileage": "190000",
+                "scope": SCOPE_HOUSEHOLD,
+            },
+        )
+        self.assertEqual(resp.status_code, 302)
+        c_a.post(
+            reverse("vehicle_create"),
+            {
+                "name": "Suzuki Intruder",
+                "vehicle_type": Vehicle.TYPE_MOTORCYCLE,
+                "current_mileage": "12000",
+                "scope": SCOPE_PERSONAL,
+            },
+        )
+
+        # Scope check: same-household roommate sees Astro (household) but NOT user_a's personal motorcycle
+        resp_r = c_r.get(reverse("budget") + "?tab=vehicles")
+        self.assertEqual(resp_r.status_code, 200)
+        self.assertContains(resp_r, "Chevy Astro")
+        self.assertNotContains(resp_r, "Suzuki Intruder")
+
+        # Cross-household isolation: user_b (CrabShack) sees neither
+        c_b = Client()
+        c_b.force_login(self.user_b)
+        resp_b = c_b.get(reverse("budget") + "?tab=vehicles")
+        self.assertEqual(resp_b.status_code, 200)
+        self.assertNotContains(resp_b, "190000")
+
+        astro = Vehicle.objects.get(household=self.sanderson, name="Chevy Astro")
+        today = timezone.localdate()
+
+        # Monthly log: odometer + fuel -> syncs Auto Maintenance Ledger transaction
+        c_a.post(
+            reverse("vehicle_monthly_log_save", args=[astro.id]),
+            {
+                "year": str(today.year),
+                "month": str(today.month),
+                "mileage": "190420",
+                "fuel_cost": "85.50",
+                "annotations": "Checked tires and topped off coolant",
+            },
+        )
+        astro.refresh_from_db()
+        self.assertEqual(astro.current_mileage, 190420)
+        lg = VehicleMonthlyLog.objects.get(vehicle=astro, year=today.year, month=today.month)
+        self.assertIsNotNone(lg.fuel_transaction)
+        self.assertEqual(lg.fuel_transaction.source, Transaction.SOURCE_VEHICLE)
+        self.assertEqual(lg.fuel_transaction.amount, Decimal("85.50"))
+        self.assertEqual(lg.fuel_transaction.category.name, "Auto Maintenance")
+
+        # Setting fuel to 0 deletes linked fuel transaction cleanly
+        c_a.post(
+            reverse("vehicle_monthly_log_save", args=[astro.id]),
+            {
+                "year": str(today.year),
+                "month": str(today.month),
+                "mileage": "190500",
+                "fuel_cost": "0.00",
+                "annotations": "Zeroed fuel",
+            },
+        )
+        lg.refresh_from_db()
+        self.assertIsNone(lg.fuel_transaction)
+        self.assertFalse(Transaction.objects.filter(household=self.sanderson, source=Transaction.SOURCE_VEHICLE).exists())
+
+        # Log a completed replaced part + completed incident -> both hit Budget Overview
+        c_a.post(
+            reverse("vehicle_entry_create"),
+            {
+                "vehicle_id": str(astro.id),
+                "kind": VehicleMaintenanceEntry.KIND_PART,
+                "action": VehicleMaintenanceEntry.ACTION_REPLACE,
+                "component": "Air Filter",
+                "date": today.isoformat(),
+                "cost": "24.00",
+                "mileage_at_service": "190500",
+            },
+        )
+        c_a.post(
+            reverse("vehicle_entry_create"),
+            {
+                "vehicle_id": str(astro.id),
+                "kind": VehicleMaintenanceEntry.KIND_INCIDENT,
+                "action": VehicleMaintenanceEntry.ACTION_REPAIR,
+                "component": "Alternator Belt",
+                "date": today.isoformat(),
+                "cost": "110.00",
+                "description": "Snapped belt on I-70",
+            },
+        )
+        auto_cat = BudgetCategory.objects.get(household=self.sanderson, name="Auto Maintenance")
+        overview = compute_budget_overview(self.sanderson, period="M", scope="all", user=self.user_a)
+        auto_row = next(r for r in overview["categories"] if r["id"] == auto_cat.id)
+        self.assertEqual(auto_row["spent"], Decimal("134.00"))
+
+        # Scheduled recurring maintenance -> creates linked WorkItem; completing WorkItem completes entry, logs cost ONCE, and spawns next entry + task
+        c_a.post(
+            reverse("vehicle_entry_create"),
+            {
+                "vehicle_id": str(astro.id),
+                "kind": VehicleMaintenanceEntry.KIND_GENERAL,
+                "action": VehicleMaintenanceEntry.ACTION_REPLACE,
+                "component": "Engine Oil / Oil Change",
+                "date": today.isoformat(),
+                "cost": "45.00",
+                "is_scheduled": "1",
+                "rrule": "quarterly",
+                "scope": SCOPE_HOUSEHOLD,
+            },
+        )
+        oil_entry = VehicleMaintenanceEntry.objects.get(vehicle=astro, component="Engine Oil / Oil Change", is_completed=False)
+        self.assertIsNotNone(oil_entry.work_item)
+        self.assertIsNone(oil_entry.transaction)
+        wi_id = oil_entry.work_item_id
+
+        # Complete via Task view (NOT duplicate Transaction!)
+        c_a.post(reverse("task_complete", args=[wi_id]), {"actual_cost": "48.25"})
+        oil_entry.refresh_from_db()
+        self.assertTrue(oil_entry.is_completed)
+        self.assertEqual(oil_entry.cost, Decimal("48.25"))
+        self.assertEqual(
+            Transaction.objects.filter(household=self.sanderson, work_item_id=wi_id).count(),
+            1,
+        )
+        # Ensure next recurring entry + task were spawned
+        next_oil = VehicleMaintenanceEntry.objects.filter(
+            vehicle=astro, component="Engine Oil / Oil Change", is_completed=False
+        ).first()
+        self.assertIsNotNone(next_oil)
+        self.assertIsNotNone(next_oil.work_item)
+        self.assertGreater(next_oil.date, today)
+
+        # OpenAPI /api/v1/vehicles
+        _, raw_token = generate_api_key_token(self.user_a, self.sanderson, "TestVehicle", scope="write")
+        api_resp = c_a.get("/api/v1/vehicles", HTTP_AUTHORIZATION=f"Bearer {raw_token}")
+        self.assertEqual(api_resp.status_code, 200)
+        api_data = api_resp.json()
+        self.assertEqual(len(api_data["vehicles"]), 2)
+        self.assertTrue(any(v["name"] == "Chevy Astro" for v in api_data["vehicles"]))
+
+    def test_task_attachments_calendar_star_and_home_shortcuts(self):
+        tmp_media = tempfile.mkdtemp()
+        try:
+            with override_settings(MEDIA_ROOT=tmp_media):
+                c_a = Client()
+                c_a.force_login(self.user_a)
+                c_b = Client()
+                c_b.force_login(self.user_b)
+
+                today = timezone.localdate()
+                upload1 = SimpleUploadedFile("receipt.txt", b"oil filter receipt $18", content_type="text/plain")
+                resp = c_a.post(
+                    reverse("task_create"),
+                    {
+                        "title": "Brake Inspection",
+                        "due_date": today.isoformat(),
+                        "notes": "Check front pads at 190k mi",
+                        "scope": SCOPE_HOUSEHOLD,
+                        "attachment": upload1,
+                    },
+                )
+                self.assertEqual(resp.status_code, 302)
+                wi = WorkItem.objects.get(household=self.sanderson, title="Brake Inspection")
+                self.assertEqual(wi.attachments.count(), 1)
+                att = wi.attachments.first()
+
+                # Calendar view shows both star note indicator & paperclip in task JSON & pill
+                cal_resp = c_a.get(reverse("tasks") + f"?view=calendar&year={today.year}&month={today.month}")
+                self.assertEqual(cal_resp.status_code, 200)
+                self.assertContains(cal_resp, "★")
+                self.assertContains(cal_resp, "📎")
+
+                # Additional upload to existing task
+                upload2 = SimpleUploadedFile("pads.txt", b"ceramic pads spec", content_type="text/plain")
+                c_a.post(reverse("task_attachment_upload", args=[wi.id]), {"attachment": upload2})
+                self.assertEqual(wi.attachments.count(), 2)
+
+                # Household download succeeds; cross-household download is 404
+                dl_ok = c_a.get(reverse("task_attachment_download", args=[att.id]))
+                self.assertEqual(dl_ok.status_code, 200)
+                self.assertEqual(b"".join(dl_ok.streaming_content), b"oil filter receipt $18")
+                dl_other = c_b.get(reverse("task_attachment_download", args=[att.id]))
+                self.assertEqual(dl_other.status_code, 404)
+
+                # Delete attachment
+                c_a.post(reverse("task_attachment_delete", args=[att.id]))
+                self.assertEqual(wi.attachments.count(), 1)
+
+                # Home Quick Jump widget & PWA manifest shortcuts
+                home_resp = c_a.get(reverse("home"))
+                self.assertEqual(home_resp.status_code, 200)
+                self.assertContains(home_resp, "Quick Jump")
+                self.assertContains(home_resp, "?tab=vehicles")
+
+                man_resp = Client().get(reverse("pwa_manifest"))
+                self.assertEqual(man_resp.status_code, 200)
+                manifest = man_resp.json()
+                self.assertTrue(len(manifest.get("shortcuts", [])) >= 4)
+        finally:
+            shutil.rmtree(tmp_media, ignore_errors=True)
+
 
 
 

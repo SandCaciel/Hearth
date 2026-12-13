@@ -9,7 +9,7 @@ from dateutil.relativedelta import relativedelta
 from django.db.models import Q
 from django.utils import timezone
 
-from core.models import BudgetCategory, DebtAccount, RecurringBill, SinkingFund, Transaction, WorkItem
+from core.models import BudgetCategory, DebtAccount, RecurringBill, SinkingFund, Transaction, VehicleMaintenanceEntry, WorkItem
 from core.services.google_calendar import delete_work_item_from_google, push_work_item_to_google
 
 
@@ -216,8 +216,19 @@ def complete_work_item(
 
     tx = None
     bill = work_item.recurring_bill
+    maint_entry = VehicleMaintenanceEntry.objects.filter(work_item=work_item).select_related("vehicle").first()
     final_cost = actual_cost if actual_cost is not None else work_item.estimated_cost
-    if bill:
+    if maint_entry:
+        # Vehicle maintenance task syncs its own Transaction via vehicle_service; do not duplicate.
+        from core.services.vehicle_service import sync_vehicle_maintenance_entry
+
+        maint_entry.is_completed = True
+        maint_entry.date = timezone.localdate()
+        if final_cost is not None and final_cost >= 0:
+            maint_entry.cost = final_cost
+        maint_entry.save(update_fields=["is_completed", "date", "cost", "updated_at"])
+        tx, _ = sync_vehicle_maintenance_entry(maint_entry, actor=actor)
+    elif bill:
         # Recurring bills are already counted in category caps & totals; do not double-log a Transaction.
         if bill.debt_account_id:
             debt = bill.debt_account
@@ -290,5 +301,22 @@ def complete_work_item(
             sync_to_google_calendar=work_item.sync_to_google_calendar,
         )
         push_work_item_to_google(next_item)
+        if maint_entry:
+            VehicleMaintenanceEntry.objects.create(
+                vehicle=maint_entry.vehicle,
+                household=maint_entry.household,
+                owner=maint_entry.owner,
+                scope=maint_entry.scope,
+                kind=maint_entry.kind,
+                component=maint_entry.component,
+                action=maint_entry.action,
+                date=next_due,
+                cost=maint_entry.cost,
+                description=maint_entry.description,
+                is_scheduled=True,
+                is_completed=False,
+                rrule=maint_entry.rrule,
+                work_item=next_item,
+            )
 
     return work_item, next_item, tx

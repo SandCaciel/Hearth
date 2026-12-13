@@ -26,9 +26,17 @@ from core.models import (
     SavingsAccount,
     SinkingFund,
     Transaction,
+    Vehicle,
+    VehicleMaintenanceEntry,
+    VehicleMonthlyLog,
     WorkItem,
 )
 from core.services.budget_service import compute_budget_overview
+from core.services.vehicle_service import (
+    compute_vehicle_month_summary,
+    sync_vehicle_maintenance_entry,
+    sync_vehicle_monthly_fuel,
+)
 from core.services.google_calendar import (
     delete_work_item_from_google,
     pull_google_events,
@@ -1174,3 +1182,151 @@ def test_notification(request):
         url="/settings/",
     )
     return {"sent": res}
+
+
+class VehicleIn(Schema):
+    name: str
+    year: Optional[int] = None
+    make: str = ""
+    model_name: str = ""
+    vehicle_type: str = Vehicle.TYPE_CAR
+    current_mileage: int = 0
+    scope: str = SCOPE_HOUSEHOLD
+    notes: str = ""
+
+
+class VehicleLogIn(Schema):
+    year: int
+    month: int
+    mileage: Optional[int] = None
+    fuel_cost: Decimal = Decimal("0.00")
+    annotations: str = ""
+
+
+class VehicleEntryIn(Schema):
+    vehicle_id: int
+    kind: str = VehicleMaintenanceEntry.KIND_GENERAL
+    component: str
+    action: str = VehicleMaintenanceEntry.ACTION_REPLACE
+    date: Optional[date] = None
+    mileage_at_service: Optional[int] = None
+    cost: Decimal = Decimal("0.00")
+    description: str = ""
+    is_scheduled: bool = False
+    is_completed: bool = True
+    rrule: str = ""
+    scope: Optional[str] = None
+
+
+@api.get("/vehicles", auth=SessionOrBearerAuth())
+def list_vehicles(request, year: Optional[int] = None, month: Optional[int] = None):
+    user, hh = _resolve_context(request)
+    today = timezone.localdate()
+    summary = compute_vehicle_month_summary(hh, year or today.year, month or today.month, scope="all", user=user)
+    return {
+        "year": summary["year"],
+        "month": summary["month"],
+        "total_fuel": float(summary["total_fuel"]),
+        "total_parts": float(summary["total_parts"]),
+        "total_general": float(summary["total_general"]),
+        "total_incident": float(summary["total_incident"]),
+        "grand_total": float(summary["grand_total"]),
+        "vehicles": [
+            {
+                "id": r["vehicle"].id,
+                "name": r["vehicle"].name,
+                "scope": r["vehicle"].scope,
+                "current_mileage": r["vehicle"].current_mileage,
+                "month_mileage": r["mileage"],
+                "fuel_cost": float(r["fuel_cost"]),
+                "annotations": r["annotations"],
+                "month_total": float(r["month_total"]),
+            }
+            for r in summary["vehicles"]
+        ],
+    }
+
+
+@api.post("/vehicles", auth=SessionOrBearerAuth())
+def create_vehicle(request, payload: VehicleIn):
+    user, hh = _resolve_context(request, require_write=True)
+    v = Vehicle.objects.create(
+        household=hh,
+        owner=user,
+        scope=payload.scope,
+        name=payload.name.strip()[:120],
+        year=payload.year,
+        make=payload.make.strip()[:60],
+        model_name=payload.model_name.strip()[:60],
+        vehicle_type=payload.vehicle_type,
+        current_mileage=max(0, payload.current_mileage),
+        notes=payload.notes,
+    )
+    return {"id": v.id, "name": v.name, "current_mileage": v.current_mileage}
+
+
+@api.post("/vehicles/{vehicle_id}/log", auth=SessionOrBearerAuth())
+def upsert_vehicle_log(request, vehicle_id: int, payload: VehicleLogIn):
+    user, hh = _resolve_context(request, require_write=True)
+    v = Vehicle.objects.filter(household=hh, id=vehicle_id).first()
+    if not v:
+        raise HttpError(404, "Vehicle not found")
+    lg, _ = VehicleMonthlyLog.objects.update_or_create(
+        vehicle=v,
+        year=payload.year,
+        month=max(1, min(12, payload.month)),
+        defaults={"mileage": payload.mileage, "fuel_cost": payload.fuel_cost, "annotations": payload.annotations},
+    )
+    sync_vehicle_monthly_fuel(lg, actor=user)
+    return {"id": lg.id, "vehicle_id": v.id, "year": lg.year, "month": lg.month, "fuel_cost": float(lg.fuel_cost)}
+
+
+@api.get("/vehicles/maintenance", auth=SessionOrBearerAuth())
+def list_vehicle_maintenance(request, vehicle_id: Optional[int] = None):
+    _, hh = _resolve_context(request)
+    qs = VehicleMaintenanceEntry.objects.filter(household=hh).select_related("vehicle")
+    if vehicle_id:
+        qs = qs.filter(vehicle_id=vehicle_id)
+    return [
+        {
+            "id": e.id,
+            "vehicle_id": e.vehicle_id,
+            "vehicle_name": e.vehicle.name,
+            "kind": e.kind,
+            "component": e.component,
+            "action": e.action,
+            "date": e.date.isoformat(),
+            "cost": float(e.cost),
+            "is_scheduled": e.is_scheduled,
+            "is_completed": e.is_completed,
+            "work_item_id": e.work_item_id,
+            "transaction_id": e.transaction_id,
+        }
+        for e in qs[:100]
+    ]
+
+
+@api.post("/vehicles/maintenance", auth=SessionOrBearerAuth())
+def create_vehicle_maintenance(request, payload: VehicleEntryIn):
+    user, hh = _resolve_context(request, require_write=True)
+    v = Vehicle.objects.filter(household=hh, id=payload.vehicle_id).first()
+    if not v:
+        raise HttpError(404, "Vehicle not found")
+    entry = VehicleMaintenanceEntry.objects.create(
+        vehicle=v,
+        household=hh,
+        owner=user,
+        scope=payload.scope or v.scope,
+        kind=payload.kind,
+        component=payload.component.strip()[:100],
+        action=payload.action,
+        date=payload.date or timezone.localdate(),
+        mileage_at_service=payload.mileage_at_service,
+        cost=payload.cost,
+        description=payload.description,
+        is_scheduled=payload.is_scheduled,
+        is_completed=payload.is_completed,
+        rrule=payload.rrule if payload.is_scheduled else "",
+    )
+    sync_vehicle_maintenance_entry(entry, actor=user)
+    return {"id": entry.id, "work_item_id": entry.work_item_id, "transaction_id": entry.transaction_id}

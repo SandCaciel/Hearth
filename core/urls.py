@@ -32,6 +32,9 @@ urlpatterns = [
     path("tasks/kanban/columns/add/", views.kanban_column_add_view, name="kanban_column_add"),
     path("tasks/kanban/columns/edit/", views.kanban_column_edit_view, name="kanban_column_edit"),
     path("tasks/kanban/columns/delete/", views.kanban_column_delete_view, name="kanban_column_delete"),
+    path("tasks/<int:task_id>/attachments/upload/", views.task_attachment_upload_view, name="task_attachment_upload"),
+    path("tasks/attachments/<int:att_id>/download/", views.task_attachment_download_view, name="task_attachment_download"),
+    path("tasks/attachments/<int:att_id>/delete/", views.task_attachment_delete_view, name="task_attachment_delete"),
 
     # Budget, Bills, Ledger, Sinking Funds & AI Receipt Scanner
     path("budget/income/", views.update_income_view, name="update_income"),
@@ -58,6 +61,14 @@ urlpatterns = [
     path("budget/debt/<int:debt_id>/edit/", views.debt_edit_view, name="debt_edit"),
     path("budget/debt/<int:debt_id>/payment/", views.debt_payment_view, name="debt_payment"),
     path("budget/debt/<int:debt_id>/delete/", views.debt_delete_view, name="debt_delete"),
+    path("budget/vehicles/create/", views.vehicle_create_view, name="vehicle_create"),
+    path("budget/vehicles/<int:vehicle_id>/edit/", views.vehicle_edit_view, name="vehicle_edit"),
+    path("budget/vehicles/<int:vehicle_id>/delete/", views.vehicle_delete_view, name="vehicle_delete"),
+    path("budget/vehicles/<int:vehicle_id>/log/", views.vehicle_monthly_log_save_view, name="vehicle_monthly_log_save"),
+    path("budget/vehicles/entry/create/", views.vehicle_entry_create_view, name="vehicle_entry_create"),
+    path("budget/vehicles/entry/<int:entry_id>/edit/", views.vehicle_entry_edit_view, name="vehicle_entry_edit"),
+    path("budget/vehicles/entry/<int:entry_id>/complete/", views.vehicle_entry_complete_view, name="vehicle_entry_complete"),
+    path("budget/vehicles/entry/<int:entry_id>/delete/", views.vehicle_entry_delete_view, name="vehicle_entry_delete"),
 
     # Mealie Actions
     path("meals/random/", views.meals_random_view, name="meals_random"),

@@ -92,7 +92,11 @@
                 </form>
               {% endif %}
               <div class="min-w-0 flex-1">
-                <div class="text-sm font-medium break-words">{{ t.title }}</div>
+                <div class="text-sm font-medium break-words">
+                  {{ t.title }}
+                  {% if t.notes %}<span title="Has notes" class="ml-1 inline-flex items-center px-1 py-0.5 rounded text-[10px] font-semibold" style="background:var(--h-amber-soft);color:var(--h-amber);">★</span>{% endif %}
+                  {% if t.attachments.all %}<span title="{{ t.attachments.count }} attachment(s)" class="ml-0.5 inline-flex items-center px-1 py-0.5 rounded text-[10px] font-semibold" style="background:var(--h-sky-soft);color:var(--h-sky);">📎 {{ t.attachments.count }}</span>{% endif %}
+                </div>
                 <div class="flex flex-wrap items-center gap-1.5 mt-1 text-xs h-muted">
                   {% if t.due_date %}<span style="{% if t.bucket == 'overdue' %}color:var(--h-coral);font-weight:600;{% endif %}">{{ t.due_date|date:"M d" }}{% if t.due_time %} · {{ t.due_time|time:"g:i A" }}{% endif %}</span>{% endif %}
                   {% if t.recurring_bill_id and t.recurring_bill.debt_account_id %}<span class="px-1.5 py-0.5 rounded font-medium" style="background:var(--h-coral-soft);color:var(--h-coral);">🏦 Debt</span>{% elif t.recurring_bill_id %}<span class="px-1.5 py-0.5 rounded font-medium" style="background:var(--h-amber-soft);color:var(--h-amber);">💳 Bill</span>{% endif %}
@@ -202,7 +206,11 @@
                   </form>
                 {% endif %}
                 <div class="min-w-0 flex-1">
-                  <div class="text-sm font-medium {% if t.is_completed %}line-through opacity-55{% endif %}">{{ t.title }}</div>
+                  <div class="text-sm font-medium {% if t.is_completed %}line-through opacity-55{% endif %}">
+                    {{ t.title }}
+                    {% if t.notes %}<span title="Has notes" class="ml-1 inline-flex items-center px-1 py-0.5 rounded text-[10px] font-semibold" style="background:var(--h-amber-soft);color:var(--h-amber);">★</span>{% endif %}
+                    {% if t.attachments.all %}<span title="{{ t.attachments.count }} attachment(s)" class="ml-0.5 inline-flex items-center px-1 py-0.5 rounded text-[10px] font-semibold" style="background:var(--h-sky-soft);color:var(--h-sky);">📎 {{ t.attachments.count }}</span>{% endif %}
+                  </div>
                   <div class="flex flex-wrap items-center gap-1.5 mt-1 text-xs h-muted">
                     {% if t.due_date %}<span>{{ t.due_date|date:"M d" }}{% if t.due_time %} · {{ t.due_time|time:"g:i A" }}{% endif %}</span>{% endif %}
                     {% if t.recurring_bill_id and t.recurring_bill.debt_account_id %}<span class="px-1.5 py-0.5 rounded font-medium" style="background:var(--h-coral-soft);color:var(--h-coral);">🏦 Debt</span>{% elif t.recurring_bill_id %}<span class="px-1.5 py-0.5 rounded font-medium" style="background:var(--h-amber-soft);color:var(--h-amber);">💳 Bill</span>{% endif %}
@@ -247,7 +255,11 @@
           {% for t in col_items %}
           <div class="h-card-alt rounded-xl p-3 space-y-1.5 cursor-grab" data-task-id="{{ t.id }}">
             <div class="flex items-start justify-between gap-2">
-              <div class="text-sm font-medium break-words">{{ t.title }}</div>
+              <div class="text-sm font-medium break-words">
+                {{ t.title }}
+                {% if t.notes %}<span title="Has notes" class="ml-1 text-[10px] font-semibold" style="color:var(--h-amber);">★</span>{% endif %}
+                {% if t.attachments.all %}<span title="{{ t.attachments.count }} attachment(s)" class="ml-0.5 text-[10px] font-semibold" style="color:var(--h-sky);">📎{{ t.attachments.count }}</span>{% endif %}
+              </div>
               <button type="button" @click="openEdit({{ t.id }})" class="text-[11px] px-1.5 py-0.5 rounded h-card flex-shrink-0" style="color:var(--h-amber);">Edit</button>
             </div>
             <div class="flex flex-wrap items-center gap-1.5 text-xs h-muted">
@@ -380,9 +392,13 @@
               <div class="hidden sm:flex sm:flex-col gap-1 min-w-0">
                 {% for t in cell.tasks|slice:":3" %}
                 <button type="button" @click.stop="openEdit({{ t.id }})"
-                  class="text-left text-[10px] px-1.5 py-0.5 rounded truncate font-medium {% if t.completed %}line-through opacity-50{% endif %}"
+                  class="text-left text-[10px] px-1.5 py-0.5 rounded flex items-center justify-between gap-1 font-medium {% if t.completed %}line-through opacity-50{% endif %}"
                   style="background:{{ t.color }}22;color:var(--h-text);border-left:2px solid {{ t.color }};">
-                  {{ t.title }}
+                  <span class="truncate">{{ t.title }}</span>
+                  <span class="flex items-center gap-0.5 flex-shrink-0">
+                    {% if t.has_notes %}<span title="Has notes" style="color:var(--h-amber);">★</span>{% endif %}
+                    {% if t.attachment_count %}<span title="{{ t.attachment_count }} file(s)" style="color:var(--h-sky);">📎</span>{% endif %}
+                  </span>
                 </button>
                 {% endfor %}
                 {% if cell.tasks|length > 3 %}
@@ -415,6 +431,8 @@
                 <div class="flex items-center gap-2 min-w-0">
                   <span class="w-2.5 h-2.5 rounded-full flex-shrink-0" :style="'background:' + t.color"></span>
                   <span class="font-medium truncate" :class="t.completed ? 'line-through opacity-55' : ''" x-text="t.title"></span>
+                  <span x-show="t.has_notes" title="Has notes" class="px-1 py-0.5 rounded text-[10px] font-semibold flex-shrink-0" style="background:var(--h-amber-soft);color:var(--h-amber);">★</span>
+                  <span x-show="t.attachment_count > 0" title="Attachments" class="px-1 py-0.5 rounded text-[10px] font-semibold flex-shrink-0" style="background:var(--h-sky-soft);color:var(--h-sky);" x-text="'📎 ' + t.attachment_count"></span>
                   <span class="h-muted flex-shrink-0" x-show="t.time" x-text="t.time"></span>
                 </div>
                 <button type="button" @click="openEdit(t.id)" class="px-2 py-0.5 rounded h-card flex-shrink-0" style="color:var(--h-amber);">Edit</button>
@@ -441,7 +459,7 @@
         <h2 class="text-sm font-semibold">New Task / Bill / Project Item</h2>
         <button @click="showAdd = false" type="button" class="h-muted text-sm">✕</button>
       </div>
-      <form method="post" action="{% url 'task_create' %}" class="space-y-2.5 text-xs">
+      <form method="post" action="{% url 'task_create' %}" enctype="multipart/form-data" class="space-y-2.5 text-xs">
         {% csrf_token %}
         <input type="hidden" name="next" value="{{ request.get_full_path }}" />
         <input name="title" type="text" required placeholder="e.g., Schedule oil change, Pay water bill..." class="w-full px-3 py-2 rounded-xl h-card-alt text-sm outline-none" />
@@ -499,6 +517,10 @@
           </select>
         </div>
         <textarea name="notes" rows="2" placeholder="Optional notes..." class="w-full px-3 py-2 rounded-xl h-card-alt outline-none"></textarea>
+        <div>
+          <label class="h-muted block mb-1">Attach File (optional, max 15 MB)</label>
+          <input name="attachment" type="file" class="w-full px-2.5 py-1.5 rounded-xl h-card-alt text-[11px] outline-none" />
+        </div>
         <div class="flex items-center justify-between gap-2 pt-1">
           <label class="flex items-center gap-2 cursor-pointer">
             <input type="checkbox" name="sync_to_google_calendar" checked class="accent-amber-500" />
@@ -604,6 +626,31 @@
         </div>
         <button type="submit" class="w-full py-2.5 rounded-xl font-semibold" style="background:var(--h-amber);color:#111827;">Save Changes</button>
       </form>
+
+      <div class="pt-3 border-t space-y-2 text-xs" style="border-color:var(--h-border);">
+        <div class="flex items-center justify-between">
+          <span class="font-semibold">📎 Attachments (<span x-text="(editTask.attachments || []).length"></span>)</span>
+          <span class="text-[11px] h-muted">Max 15 MB per file</span>
+        </div>
+        <div class="space-y-1.5" x-show="(editTask.attachments || []).length > 0">
+          <template x-for="att in (editTask.attachments || [])" :key="att.id">
+            <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl h-card-alt">
+              <a :href="att.download_url" target="_blank" rel="noopener" class="truncate font-medium hover:underline" style="color:var(--h-sky);" x-text="att.name"></a>
+              <form method="post" :action="att.delete_url" onsubmit="return confirm('Remove this attachment?')" class="flex-shrink-0">
+                {% csrf_token %}
+                <input type="hidden" name="next" value="{{ request.get_full_path }}" />
+                <button type="submit" class="text-[11px] h-muted hover:text-rose-400 px-1.5 py-0.5">✕</button>
+              </form>
+            </div>
+          </template>
+        </div>
+        <form method="post" :action="'/tasks/' + editTask.id + '/attachments/upload/'" enctype="multipart/form-data" class="flex items-center gap-2">
+          {% csrf_token %}
+          <input type="hidden" name="next" value="{{ request.get_full_path }}" />
+          <input name="attachment" type="file" required class="flex-1 min-w-0 px-2 py-1.5 rounded-xl h-card-alt text-[11px] outline-none" />
+          <button type="submit" class="px-3 py-1.5 rounded-xl font-semibold flex-shrink-0" style="background:var(--h-sky-soft);color:var(--h-sky);">Upload</button>
+        </form>
+      </div>
       </template>
     </div>
   </div>

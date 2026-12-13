@@ -41,7 +41,44 @@
     {% for w in prefs.widgets_json %}
       {% if w.enabled %}
 
-        {% if w.id == 'focus' %}
+        {% if w.id == 'shortcuts' %}
+        <section class="h-card rounded-2xl p-4 space-y-2.5 md:col-span-2 min-w-0 max-w-full overflow-hidden">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-semibold">Quick Jump</h2>
+              <p class="text-[11px] h-muted">Direct shortcuts to Hearth sections &amp; tools</p>
+            </div>
+            <a href="{% url 'settings' %}#shortcuts" class="text-[11px] h-muted hover:underline">Customize</a>
+          </div>
+          <div class="grid grid-cols-3 sm:grid-cols-6 gap-2 text-xs">
+            <a href="{% url 'tasks' %}?view=checklist" class="flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-xl h-card-alt hover:opacity-90 text-center">
+              <span class="text-base">☑️</span>
+              <span class="font-medium truncate w-full">Tasks</span>
+            </a>
+            <a href="{% url 'tasks' %}?view=calendar" class="flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-xl h-card-alt hover:opacity-90 text-center">
+              <span class="text-base">📅</span>
+              <span class="font-medium truncate w-full">Calendar</span>
+            </a>
+            <a href="{% url 'budget' %}?tab=overview" class="flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-xl h-card-alt hover:opacity-90 text-center">
+              <span class="text-base">💰</span>
+              <span class="font-medium truncate w-full">Budget</span>
+            </a>
+            <a href="{% url 'budget' %}?tab=vehicles" class="flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-xl h-card-alt hover:opacity-90 text-center">
+              <span class="text-base">🚗</span>
+              <span class="font-medium truncate w-full">Vehicles</span>
+            </a>
+            <a href="{% url 'meals' %}" class="flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-xl h-card-alt hover:opacity-90 text-center">
+              <span class="text-base">🍽️</span>
+              <span class="font-medium truncate w-full">Meals</span>
+            </a>
+            <a href="{% url 'settings' %}" class="flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-xl h-card-alt hover:opacity-90 text-center">
+              <span class="text-base">⚙️</span>
+              <span class="font-medium truncate w-full">Settings</span>
+            </a>
+          </div>
+        </section>
+
+        {% elif w.id == 'focus' %}
         <section class="h-card rounded-2xl p-4 space-y-3 min-w-0 max-w-full overflow-hidden">
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-2">

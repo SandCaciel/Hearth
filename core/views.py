@@ -11,7 +11,7 @@ from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
 from django.db.models import Q, Sum
-from django.http import HttpRequest, HttpResponse, JsonResponse
+from django.http import FileResponse, Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -31,7 +31,12 @@ from core.models import (
     SavingsAccount,
     SinkingFund,
     Transaction,
+    VEHICLE_COMPONENT_PRESETS,
+    Vehicle,
+    VehicleMaintenanceEntry,
+    VehicleMonthlyLog,
     WorkItem,
+    WorkItemAttachment,
     ensure_user_dashboard_prefs,
     generate_api_key_token,
     seed_household_defaults,
@@ -56,6 +61,7 @@ from core.services.notifications import get_or_create_vapid_keys, send_household
 from core.services.oidc_service import build_oidc_authorize_url, exchange_code_and_login
 from core.services.recurrence import (
     complete_work_item,
+    compute_next_due_date,
     ensure_household_bill_tasks,
     ensure_household_debt_sync,
     sync_bill_task,
@@ -66,6 +72,11 @@ from core.services.task_views import (
     build_category_groups,
     build_gantt_data,
     serialize_tasks_for_edit,
+)
+from core.services.vehicle_service import (
+    compute_vehicle_month_summary,
+    sync_vehicle_maintenance_entry,
+    sync_vehicle_monthly_fuel,
 )
 from core.services.traffic_cameras import WENTZVILLE_FORISTELL_CAMERAS, refresh_modot_corridor_cameras
 
@@ -115,6 +126,13 @@ def pwa_manifest(request: HttpRequest) -> JsonResponse:
                     "type": "image/svg+xml",
                     "purpose": "any maskable",
                 },
+            ],
+            "shortcuts": [
+                {"name": "Tasks", "short_name": "Tasks", "url": "/tasks/"},
+                {"name": "Calendar", "short_name": "Calendar", "url": "/tasks/?view=calendar"},
+                {"name": "Budget", "short_name": "Budget", "url": "/budget/"},
+                {"name": "Vehicles", "short_name": "Vehicles", "url": "/budget/?tab=vehicles"},
+                {"name": "Meals", "short_name": "Meals", "url": "/meals/"},
             ],
         }
     )
@@ -336,6 +354,7 @@ def tasks_view(request: HttpRequest) -> HttpResponse:
         apply_scope_filter(
             WorkItem.objects.filter(household=hh)
             .select_related("budget_category", "parent", "sinking_fund", "recurring_bill__debt_account")
+            .prefetch_related("attachments")
             .order_by("due_date", "-created_at"),
             scope,
             request.user,
@@ -469,6 +488,21 @@ def task_create_view(request: HttpRequest) -> HttpResponse:
     )
     if wi.sync_to_google_calendar and wi.due_date:
         push_work_item_to_google(wi)
+
+    uploaded = request.FILES.get("attachment")
+    if uploaded:
+        if uploaded.size <= 15 * 1024 * 1024:
+            WorkItemAttachment.objects.create(
+                work_item=wi,
+                household=hh,
+                uploaded_by=request.user,
+                file=uploaded,
+                original_name=(uploaded.name or "attachment")[:255],
+                content_type=(getattr(uploaded, "content_type", "") or "")[:120],
+                size_bytes=int(uploaded.size or 0),
+            )
+        else:
+            messages.warning(request, f"Attachment skipped (max 15 MB).")
 
     messages.success(request, f"Created '{wi.title}'.")
     return redirect(request.POST.get("next") or "tasks")
@@ -697,13 +731,70 @@ def task_delete_view(request: HttpRequest, task_id: int) -> HttpResponse:
 
 
 @login_required
+@require_POST
+def task_attachment_upload_view(request: HttpRequest, task_id: int) -> HttpResponse:
+    hh = request.active_household
+    wi = get_object_or_404(WorkItem, household=hh, id=task_id)
+    next_url = request.POST.get("next") or reverse("tasks")
+    uploaded = request.FILES.get("attachment")
+    if not uploaded:
+        messages.error(request, "Please choose a file to attach.")
+        return redirect(next_url)
+    if uploaded.size > 15 * 1024 * 1024:
+        messages.error(request, "File exceeds the 15 MB attachment limit.")
+        return redirect(next_url)
+    WorkItemAttachment.objects.create(
+        work_item=wi,
+        household=hh,
+        uploaded_by=request.user,
+        file=uploaded,
+        original_name=(uploaded.name or "file")[:255],
+        content_type=(getattr(uploaded, "content_type", "") or "")[:120],
+        size_bytes=int(uploaded.size or 0),
+    )
+    messages.success(request, f"Attached '{uploaded.name}' to '{wi.title}'.")
+    return redirect(next_url)
+
+
+@login_required
+def task_attachment_download_view(request: HttpRequest, att_id: int) -> FileResponse:
+    hh = request.active_household
+    att = get_object_or_404(WorkItemAttachment.objects.select_related("work_item"), id=att_id, household=hh)
+    wi = att.work_item
+    if wi.scope == SCOPE_PERSONAL and wi.owner_id != request.user.id:
+        raise Http404("Attachment not found.")
+    try:
+        fh = att.file.open("rb")
+    except FileNotFoundError:
+        raise Http404("Attachment file missing from disk.")
+    resp = FileResponse(fh, content_type=att.content_type or "application/octet-stream")
+    resp["Content-Disposition"] = f'inline; filename="{att.original_name}"'
+    return resp
+
+
+@login_required
+@require_POST
+def task_attachment_delete_view(request: HttpRequest, att_id: int) -> HttpResponse:
+    hh = request.active_household
+    att = get_object_or_404(WorkItemAttachment.objects.select_related("work_item"), id=att_id, household=hh)
+    next_url = request.POST.get("next") or reverse("tasks")
+    if att.work_item.scope == SCOPE_PERSONAL and att.work_item.owner_id != request.user.id:
+        raise Http404("Attachment not found.")
+    if att.file:
+        att.file.delete(save=False)
+    att.delete()
+    messages.info(request, "Removed attachment.")
+    return redirect(next_url)
+
+
+@login_required
 def budget_view(request: HttpRequest) -> HttpResponse:
     hh = request.active_household
     ensure_household_debt_sync(hh)
     sub_tab = request.GET.get("tab", "overview")
     if sub_tab == "funds":
         sub_tab = "savings"
-    if sub_tab not in ("overview", "bills", "categories", "ledger", "savings", "debt"):
+    if sub_tab not in ("overview", "bills", "categories", "ledger", "savings", "debt", "vehicles"):
         sub_tab = "overview"
     period = request.GET.get("period", "M").upper()
     scope = request.GET.get("scope", "all").lower()
@@ -711,6 +802,16 @@ def budget_view(request: HttpRequest) -> HttpResponse:
     open_tasks = list(
         apply_scope_filter(WorkItem.objects.filter(household=hh, completed_at__isnull=True), scope, request.user)
     )
+    today = timezone.localdate()
+    try:
+        vyear = int(request.GET.get("vyear") or today.year)
+    except (TypeError, ValueError):
+        vyear = today.year
+    try:
+        vmonth = int(request.GET.get("vmonth") or today.month)
+    except (TypeError, ValueError):
+        vmonth = today.month
+    vehicles_data = compute_vehicle_month_summary(hh, vyear, vmonth, scope=scope, user=request.user)
 
     return render(
         request,
@@ -721,9 +822,14 @@ def budget_view(request: HttpRequest) -> HttpResponse:
             "scope": overview["scope"],
             "budget": overview,
             "open_tasks": open_tasks,
-            "today_iso": timezone.localdate().isoformat(),
+            "today_iso": today.isoformat(),
             "savings_type_choices": SavingsAccount.TYPE_CHOICES,
             "debt_type_choices": DebtAccount.TYPE_CHOICES,
+            "vehicles_data": vehicles_data,
+            "vehicle_component_presets": VEHICLE_COMPONENT_PRESETS,
+            "vehicle_type_choices": Vehicle.TYPE_CHOICES,
+            "vehicle_action_choices": VehicleMaintenanceEntry.ACTION_CHOICES,
+            "vehicle_kind_choices": VehicleMaintenanceEntry.KIND_CHOICES,
             "gemini_configured": bool(hh.gemini_api_key or getattr(settings, "GEMINI_API_KEY", "")),
         },
     )
@@ -1394,6 +1500,304 @@ def debt_delete_view(request: HttpRequest, debt_id: int) -> HttpResponse:
     debt.delete()
     messages.info(request, "Debt account deleted.")
     return redirect(reverse("budget") + "?tab=debt")
+
+
+# ---------------------------------------------------------------------------
+# Vehicles: Monthly Mileage/Fuel Logs + Parts/General/Incident Maintenance
+# ---------------------------------------------------------------------------
+@login_required
+@require_POST
+def vehicle_create_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    name = request.POST.get("name", "").strip()
+    if not name:
+        messages.error(request, "Vehicle name is required.")
+        return redirect(reverse("budget") + "?tab=vehicles")
+    vtype = request.POST.get("vehicle_type", Vehicle.TYPE_CAR)
+    if vtype not in {c[0] for c in Vehicle.TYPE_CHOICES}:
+        vtype = Vehicle.TYPE_CAR
+    scope = request.POST.get("scope", SCOPE_HOUSEHOLD)
+    if scope not in (SCOPE_HOUSEHOLD, SCOPE_PERSONAL):
+        scope = SCOPE_HOUSEHOLD
+    yr = None
+    try:
+        y = int(request.POST.get("year") or 0)
+        if 1900 <= y <= 2100:
+            yr = y
+    except ValueError:
+        pass
+    try:
+        miles = max(0, int(request.POST.get("current_mileage") or 0))
+    except ValueError:
+        miles = 0
+
+    Vehicle.objects.create(
+        household=hh,
+        owner=request.user,
+        scope=scope,
+        name=name[:120],
+        year=yr,
+        make=request.POST.get("make", "").strip()[:60],
+        model_name=request.POST.get("model_name", "").strip()[:60],
+        vehicle_type=vtype,
+        current_mileage=miles,
+        notes=request.POST.get("notes", ""),
+    )
+    messages.success(request, f"Added vehicle '{name}'.")
+    return redirect(request.POST.get("next") or (reverse("budget") + "?tab=vehicles"))
+
+
+@login_required
+@require_POST
+def vehicle_edit_view(request: HttpRequest, vehicle_id: int) -> HttpResponse:
+    hh = request.active_household
+    v = get_object_or_404(Vehicle, household=hh, id=vehicle_id)
+    name = request.POST.get("name", "").strip()
+    if name:
+        v.name = name[:120]
+    vtype = request.POST.get("vehicle_type")
+    if vtype in {c[0] for c in Vehicle.TYPE_CHOICES}:
+        v.vehicle_type = vtype
+    scope = request.POST.get("scope")
+    if scope in (SCOPE_HOUSEHOLD, SCOPE_PERSONAL):
+        v.scope = scope
+    try:
+        y = int(request.POST.get("year") or 0)
+        v.year = y if 1900 <= y <= 2100 else None
+    except ValueError:
+        pass
+    if "make" in request.POST:
+        v.make = request.POST.get("make", "").strip()[:60]
+    if "model_name" in request.POST:
+        v.model_name = request.POST.get("model_name", "").strip()[:60]
+    try:
+        if request.POST.get("current_mileage") not in (None, ""):
+            v.current_mileage = max(0, int(request.POST.get("current_mileage")))
+    except ValueError:
+        pass
+    if "notes" in request.POST:
+        v.notes = request.POST.get("notes", "")
+    v.save()
+    messages.success(request, f"Updated '{v.name}'.")
+    return redirect(request.POST.get("next") or (reverse("budget") + "?tab=vehicles"))
+
+
+@login_required
+@require_POST
+def vehicle_delete_view(request: HttpRequest, vehicle_id: int) -> HttpResponse:
+    hh = request.active_household
+    v = get_object_or_404(Vehicle, household=hh, id=vehicle_id)
+    for lg in v.monthly_logs.select_related("fuel_transaction"):
+        if lg.fuel_transaction_id:
+            lg.fuel_transaction.delete()
+    for e in v.maintenance_entries.select_related("transaction", "work_item"):
+        if e.transaction_id:
+            e.transaction.delete()
+        if e.work_item_id:
+            delete_work_item_from_google(e.work_item)
+            e.work_item.delete()
+    v.delete()
+    messages.info(request, "Vehicle and its synced records removed.")
+    return redirect(request.POST.get("next") or (reverse("budget") + "?tab=vehicles"))
+
+
+@login_required
+@require_POST
+def vehicle_monthly_log_save_view(request: HttpRequest, vehicle_id: int) -> HttpResponse:
+    hh = request.active_household
+    v = get_object_or_404(Vehicle, household=hh, id=vehicle_id)
+    today = timezone.localdate()
+    try:
+        year = int(request.POST.get("year") or today.year)
+        month = max(1, min(12, int(request.POST.get("month") or today.month)))
+    except ValueError:
+        year, month = today.year, today.month
+    next_url = request.POST.get("next") or f"{reverse('budget')}?tab=vehicles&vyear={year}&vmonth={month}"
+
+    mileage = None
+    raw_m = (request.POST.get("mileage") or "").strip()
+    if raw_m:
+        try:
+            mileage = max(0, int(raw_m))
+        except ValueError:
+            pass
+    fuel_cost = _decimal_or_none(request.POST.get("fuel_cost")) or Decimal("0.00")
+    annotations = request.POST.get("annotations", "")
+
+    lg, _ = VehicleMonthlyLog.objects.update_or_create(
+        vehicle=v,
+        year=year,
+        month=month,
+        defaults={
+            "mileage": mileage,
+            "fuel_cost": fuel_cost,
+            "annotations": annotations,
+        },
+    )
+    sync_vehicle_monthly_fuel(lg, actor=request.user)
+    messages.success(request, f"Saved {v.name} log for {year}-{month:02d}.")
+    return redirect(next_url)
+
+
+@login_required
+@require_POST
+def vehicle_entry_create_view(request: HttpRequest) -> HttpResponse:
+    hh = request.active_household
+    v = get_object_or_404(Vehicle, household=hh, id=request.POST.get("vehicle_id"))
+    component = request.POST.get("component", "").strip()
+    next_url = request.POST.get("next") or (reverse("budget") + "?tab=vehicles")
+    if not component:
+        messages.error(request, "Component or service description is required.")
+        return redirect(next_url)
+    kind = request.POST.get("kind", VehicleMaintenanceEntry.KIND_GENERAL)
+    if kind not in {c[0] for c in VehicleMaintenanceEntry.KIND_CHOICES}:
+        kind = VehicleMaintenanceEntry.KIND_GENERAL
+    action = request.POST.get("action", VehicleMaintenanceEntry.ACTION_REPLACE)
+    if action not in {c[0] for c in VehicleMaintenanceEntry.ACTION_CHOICES}:
+        action = VehicleMaintenanceEntry.ACTION_REPLACE
+    entry_date = _date_or_none(request.POST.get("date")) or timezone.localdate()
+    cost = _decimal_or_none(request.POST.get("cost")) or Decimal("0.00")
+    mileage = None
+    try:
+        raw_m = (request.POST.get("mileage_at_service") or "").strip()
+        if raw_m:
+            mileage = max(0, int(raw_m))
+    except ValueError:
+        pass
+    is_scheduled = request.POST.get("is_scheduled") in ("1", "on", "true", "True")
+    if "is_completed" in request.POST:
+        is_completed = request.POST.get("is_completed") in ("1", "on", "true", "True")
+    else:
+        is_completed = not is_scheduled
+    rrule = request.POST.get("rrule", "")
+    if rrule not in dict(WorkItem.RRULE_CHOICES):
+        rrule = ""
+    scope = request.POST.get("scope", v.scope)
+    if scope not in (SCOPE_HOUSEHOLD, SCOPE_PERSONAL):
+        scope = v.scope
+
+    entry = VehicleMaintenanceEntry.objects.create(
+        vehicle=v,
+        household=hh,
+        owner=request.user,
+        scope=scope,
+        kind=kind,
+        component=component[:100],
+        action=action,
+        date=entry_date,
+        mileage_at_service=mileage,
+        cost=cost,
+        description=request.POST.get("description", ""),
+        is_scheduled=is_scheduled,
+        is_completed=is_completed,
+        rrule=rrule if is_scheduled else "",
+    )
+    sync_vehicle_maintenance_entry(entry, actor=request.user)
+    messages.success(request, f"{'Scheduled' if is_scheduled and not is_completed else 'Logged'} '{component}' for {v.name}.")
+    return redirect(next_url)
+
+
+@login_required
+@require_POST
+def vehicle_entry_edit_view(request: HttpRequest, entry_id: int) -> HttpResponse:
+    hh = request.active_household
+    entry = get_object_or_404(VehicleMaintenanceEntry, household=hh, id=entry_id)
+    next_url = request.POST.get("next") or (reverse("budget") + "?tab=vehicles")
+    comp = request.POST.get("component", "").strip()
+    if comp:
+        entry.component = comp[:100]
+    kind = request.POST.get("kind")
+    if kind in {c[0] for c in VehicleMaintenanceEntry.KIND_CHOICES}:
+        entry.kind = kind
+    action = request.POST.get("action")
+    if action in {c[0] for c in VehicleMaintenanceEntry.ACTION_CHOICES}:
+        entry.action = action
+    d = _date_or_none(request.POST.get("date"))
+    if d:
+        entry.date = d
+    c = _decimal_or_none(request.POST.get("cost"))
+    if c is not None:
+        entry.cost = c
+    if "mileage_at_service" in request.POST:
+        raw_m = (request.POST.get("mileage_at_service") or "").strip()
+        try:
+            entry.mileage_at_service = max(0, int(raw_m)) if raw_m else None
+        except ValueError:
+            pass
+    if "description" in request.POST:
+        entry.description = request.POST.get("description", "")
+    if "is_scheduled" in request.POST or request.POST.get("is_scheduled_present") == "1":
+        entry.is_scheduled = request.POST.get("is_scheduled") in ("1", "on", "true", "True")
+    if "is_completed" in request.POST or request.POST.get("is_completed_present") == "1":
+        entry.is_completed = request.POST.get("is_completed") in ("1", "on", "true", "True")
+    rrule = request.POST.get("rrule")
+    if rrule is not None and rrule in dict(WorkItem.RRULE_CHOICES):
+        entry.rrule = rrule if entry.is_scheduled else ""
+    scope = request.POST.get("scope")
+    if scope in (SCOPE_HOUSEHOLD, SCOPE_PERSONAL):
+        entry.scope = scope
+    entry.save()
+    sync_vehicle_maintenance_entry(entry, actor=request.user)
+    messages.success(request, f"Updated '{entry.component}'.")
+    return redirect(next_url)
+
+
+@login_required
+@require_POST
+def vehicle_entry_complete_view(request: HttpRequest, entry_id: int) -> HttpResponse:
+    hh = request.active_household
+    entry = get_object_or_404(VehicleMaintenanceEntry, household=hh, id=entry_id)
+    next_url = request.POST.get("next") or (reverse("budget") + "?tab=vehicles")
+    actual_cost = _decimal_or_none(request.POST.get("cost"))
+    if entry.work_item_id and not entry.is_completed:
+        complete_work_item(
+            entry.work_item,
+            actual_cost=actual_cost if actual_cost is not None else entry.cost,
+            actor=request.user,
+        )
+    else:
+        entry.is_completed = True
+        entry.date = timezone.localdate()
+        if actual_cost is not None:
+            entry.cost = actual_cost
+        entry.save(update_fields=["is_completed", "date", "cost", "updated_at"])
+        sync_vehicle_maintenance_entry(entry, actor=request.user)
+        if entry.rrule:
+            next_due = compute_next_due_date(entry.date, entry.rrule)
+            nxt = VehicleMaintenanceEntry.objects.create(
+                vehicle=entry.vehicle,
+                household=hh,
+                owner=entry.owner,
+                scope=entry.scope,
+                kind=entry.kind,
+                component=entry.component,
+                action=entry.action,
+                date=next_due,
+                cost=entry.cost,
+                description=entry.description,
+                is_scheduled=True,
+                is_completed=False,
+                rrule=entry.rrule,
+            )
+            sync_vehicle_maintenance_entry(nxt, actor=request.user)
+    messages.success(request, f"Completed '{entry.component}' for {entry.vehicle.name}.")
+    return redirect(next_url)
+
+
+@login_required
+@require_POST
+def vehicle_entry_delete_view(request: HttpRequest, entry_id: int) -> HttpResponse:
+    hh = request.active_household
+    entry = get_object_or_404(VehicleMaintenanceEntry, household=hh, id=entry_id)
+    next_url = request.POST.get("next") or (reverse("budget") + "?tab=vehicles")
+    if entry.transaction_id:
+        entry.transaction.delete()
+    if entry.work_item_id:
+        delete_work_item_from_google(entry.work_item)
+        entry.work_item.delete()
+    entry.delete()
+    messages.info(request, "Maintenance entry deleted.")
+    return redirect(next_url)
 
 
 @login_required

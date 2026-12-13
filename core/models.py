@@ -44,6 +44,7 @@ SCOPE_CHOICES = [
 def default_widgets_for_household(household_slug: str) -> list[dict]:
     is_crabshack = household_slug.lower() == "crabshack"
     widgets = [
+        {"id": "shortcuts", "label": "Quick Jump (App Sections)", "enabled": True},
         {"id": "focus", "label": "Today's Focus", "enabled": True},
         {"id": "traffic", "label": "I-70 Traffic Cams (Wentzville ↔ Foristell)", "enabled": is_crabshack},
         {"id": "calendar", "label": "Google Calendar", "enabled": True},
@@ -298,6 +299,7 @@ class Transaction(models.Model):
     SOURCE_SINKING = "sinking_fund"
     SOURCE_DEPOSIT = "deposit"
     SOURCE_SAVINGS_TRANSFER = "savings_transfer"
+    SOURCE_VEHICLE = "vehicle"
     SOURCE_CHOICES = [
         (SOURCE_MANUAL, "Manual"),
         (SOURCE_TASK, "Task"),
@@ -305,6 +307,7 @@ class Transaction(models.Model):
         (SOURCE_SINKING, "Sinking Fund"),
         (SOURCE_DEPOSIT, "Deposit"),
         (SOURCE_SAVINGS_TRANSFER, "Savings Transfer"),
+        (SOURCE_VEHICLE, "Vehicle Maintenance"),
     ]
 
     household = models.ForeignKey(Household, on_delete=models.CASCADE, related_name="transactions")
@@ -551,6 +554,153 @@ class ApiKey(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
 
+VEHICLE_COMPONENT_PRESETS = [
+    "Air Filter",
+    "Cabin Air Filter",
+    "Engine Oil / Oil Change",
+    "Oil Filter",
+    "Spark Plugs",
+    "Coolant",
+    "Transmission Fluid",
+    "Brake Fluid",
+    "Brake Lines",
+    "Brakes",
+    "Drive Belt",
+    "Drive Shaft",
+    "Exhaust",
+    "Fuel Lines",
+    "Parking Brake",
+    "Steering Rack",
+    "Suspension",
+    "Tie Rods",
+    "Valve Clearance",
+    "Tires",
+    "Battery",
+    "Wiper Blades",
+]
+
+
+class Vehicle(models.Model):
+    TYPE_CAR = "car"
+    TYPE_TRUCK = "truck"
+    TYPE_VAN = "van"
+    TYPE_SUV = "suv"
+    TYPE_MOTORCYCLE = "motorcycle"
+    TYPE_OTHER = "other"
+    TYPE_CHOICES = [
+        (TYPE_CAR, "Car"),
+        (TYPE_TRUCK, "Truck"),
+        (TYPE_VAN, "Van"),
+        (TYPE_SUV, "SUV"),
+        (TYPE_MOTORCYCLE, "Motorcycle"),
+        (TYPE_OTHER, "Other"),
+    ]
+
+    household = models.ForeignKey(Household, on_delete=models.CASCADE, related_name="vehicles")
+    owner = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="owned_vehicles")
+    scope = models.CharField(max_length=16, choices=SCOPE_CHOICES, default=SCOPE_HOUSEHOLD)
+    name = models.CharField(max_length=120)
+    year = models.PositiveSmallIntegerField(null=True, blank=True)
+    make = models.CharField(max_length=60, blank=True)
+    model_name = models.CharField(max_length=60, blank=True)
+    vehicle_type = models.CharField(max_length=24, choices=TYPE_CHOICES, default=TYPE_CAR)
+    current_mileage = models.PositiveIntegerField(default=0)
+    notes = models.TextField(blank=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class VehicleMonthlyLog(models.Model):
+    vehicle = models.ForeignKey(Vehicle, on_delete=models.CASCADE, related_name="monthly_logs")
+    year = models.PositiveSmallIntegerField()
+    month = models.PositiveSmallIntegerField()
+    mileage = models.PositiveIntegerField(null=True, blank=True)
+    fuel_cost = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
+    annotations = models.TextField(blank=True)
+    fuel_transaction = models.OneToOneField(
+        Transaction, on_delete=models.SET_NULL, null=True, blank=True, related_name="vehicle_fuel_log"
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ("vehicle", "year", "month")
+        ordering = ["-year", "-month", "vehicle__name"]
+
+
+class VehicleMaintenanceEntry(models.Model):
+    KIND_PART = "part"
+    KIND_GENERAL = "general"
+    KIND_INCIDENT = "incident"
+    KIND_CHOICES = [
+        (KIND_PART, "Replaced Part"),
+        (KIND_GENERAL, "General Maintenance"),
+        (KIND_INCIDENT, "Incident Maintenance"),
+    ]
+
+    ACTION_REPLACE = "replace"
+    ACTION_INSPECT = "inspect"
+    ACTION_FLUSH = "flush"
+    ACTION_ADJUST = "adjust"
+    ACTION_ROTATE = "rotate"
+    ACTION_REPAIR = "repair"
+    ACTION_OTHER = "other"
+    ACTION_CHOICES = [
+        (ACTION_REPLACE, "Replace"),
+        (ACTION_INSPECT, "Inspect"),
+        (ACTION_FLUSH, "Flush"),
+        (ACTION_ADJUST, "Adjust"),
+        (ACTION_ROTATE, "Rotate"),
+        (ACTION_REPAIR, "Repair"),
+        (ACTION_OTHER, "Other"),
+    ]
+
+    vehicle = models.ForeignKey(Vehicle, on_delete=models.CASCADE, related_name="maintenance_entries")
+    household = models.ForeignKey(Household, on_delete=models.CASCADE, related_name="vehicle_maintenance_entries")
+    owner = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="owned_vehicle_entries")
+    scope = models.CharField(max_length=16, choices=SCOPE_CHOICES, default=SCOPE_HOUSEHOLD)
+    kind = models.CharField(max_length=16, choices=KIND_CHOICES, default=KIND_GENERAL)
+    component = models.CharField(max_length=100)
+    action = models.CharField(max_length=24, choices=ACTION_CHOICES, default=ACTION_REPLACE)
+    date = models.DateField(default=timezone.localdate)
+    mileage_at_service = models.PositiveIntegerField(null=True, blank=True)
+    cost = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
+    description = models.TextField(blank=True)
+    is_scheduled = models.BooleanField(default=False)
+    is_completed = models.BooleanField(default=True)
+    rrule = models.CharField(max_length=24, choices=WorkItem.RRULE_CHOICES, blank=True, default="")
+    transaction = models.OneToOneField(
+        Transaction, on_delete=models.SET_NULL, null=True, blank=True, related_name="vehicle_maintenance_entry"
+    )
+    work_item = models.OneToOneField(
+        WorkItem, on_delete=models.SET_NULL, null=True, blank=True, related_name="vehicle_maintenance_entry"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-date", "-created_at"]
+
+
+class WorkItemAttachment(models.Model):
+    work_item = models.ForeignKey(WorkItem, on_delete=models.CASCADE, related_name="attachments")
+    household = models.ForeignKey(Household, on_delete=models.CASCADE, related_name="task_attachments")
+    uploaded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
+    file = models.FileField(upload_to="task_attachments/%Y/%m/")
+    original_name = models.CharField(max_length=255)
+    content_type = models.CharField(max_length=120, blank=True)
+    size_bytes = models.PositiveIntegerField(default=0)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-uploaded_at"]
+
+
 def seed_household_defaults(household: Household) -> None:
     """Idempotently seed default budget categories and CrabShack traffic cameras."""
     for cat in DEFAULT_CATEGORIES:
@@ -578,17 +728,26 @@ def seed_household_defaults(household: Household) -> None:
 
 
 def ensure_user_dashboard_prefs(user: User, household: Household) -> DashboardPreference:
+    defaults_list = default_widgets_for_household(household.slug)
     pref, _ = DashboardPreference.objects.get_or_create(
         user=user,
         household=household,
         defaults={
-            "widgets_json": default_widgets_for_household(household.slug),
+            "widgets_json": defaults_list,
             "quick_apps_json": list(DEFAULT_QUICK_APPS),
         },
     )
     if not pref.widgets_json:
-        pref.widgets_json = default_widgets_for_household(household.slug)
+        pref.widgets_json = defaults_list
         pref.save(update_fields=["widgets_json"])
+    else:
+        existing_ids = {w.get("id") for w in pref.widgets_json if isinstance(w, dict)}
+        missing = [w for w in defaults_list if w["id"] not in existing_ids]
+        if missing:
+            front = [w for w in missing if w["id"] == "shortcuts"]
+            back = [w for w in missing if w["id"] != "shortcuts"]
+            pref.widgets_json = front + list(pref.widgets_json) + back
+            pref.save(update_fields=["widgets_json"])
     if not pref.quick_apps_json:
         pref.quick_apps_json = list(DEFAULT_QUICK_APPS)
         pref.save(update_fields=["quick_apps_json"])

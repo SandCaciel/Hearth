@@ -237,6 +237,8 @@ def build_calendar_month(
         )
         cat_color = t.budget_category.color if t.budget_category else "#F59E0B"
         cat_name = t.budget_category.name if t.budget_category else "General"
+        att_count = len(list(t.attachments.all()))
+        has_notes = bool(t.notes and t.notes.strip())
         for d in dates_for_task:
             if d < grid_start or d > grid_end:
                 continue
@@ -251,6 +253,8 @@ def build_calendar_month(
                     "is_due": d == due,
                     "time": t.due_time.strftime("%I:%M %p").lstrip("0") if t.due_time else "",
                     "cost": str(t.estimated_cost) if t.estimated_cost else "",
+                    "has_notes": has_notes,
+                    "attachment_count": att_count,
                 }
             )
 
@@ -328,5 +332,15 @@ def serialize_tasks_for_edit(tasks: list[WorkItem]) -> dict[str, dict[str, Any]]
             "sync_to_google_calendar": bool(t.sync_to_google_calendar),
             "is_bill": bool(t.recurring_bill_id),
             "is_debt": bool(t.recurring_bill_id and t.recurring_bill.debt_account_id),
+            "has_notes": bool(t.notes and t.notes.strip()),
+            "attachments": [
+                {
+                    "id": a.id,
+                    "name": a.original_name,
+                    "url": f"/tasks/attachments/{a.id}/download/",
+                    "size_kb": max(1, round(a.size_bytes / 1024)),
+                }
+                for a in t.attachments.all()
+            ],
         }
     return out

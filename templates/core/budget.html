@@ -14,6 +14,7 @@
       <a href="?tab=ledger&period={{ budget.period }}&scope={{ scope }}" class="flex-1 min-w-[64px] py-1.5 px-2.5 rounded-lg text-center whitespace-nowrap" style="{% if sub_tab == 'ledger' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">Ledger</a>
       <a href="?tab=savings&period={{ budget.period }}&scope={{ scope }}" class="flex-1 min-w-[68px] py-1.5 px-2.5 rounded-lg text-center whitespace-nowrap" style="{% if sub_tab == 'savings' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">Savings</a>
       <a href="?tab=debt&period={{ budget.period }}&scope={{ scope }}" class="flex-1 min-w-[58px] py-1.5 px-2.5 rounded-lg text-center whitespace-nowrap" style="{% if sub_tab == 'debt' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">Debt</a>
+      <a href="?tab=vehicles&period={{ budget.period }}&scope={{ scope }}" class="flex-1 min-w-[78px] py-1.5 px-2.5 rounded-lg text-center whitespace-nowrap" style="{% if sub_tab == 'vehicles' %}background:var(--h-amber-soft);color:var(--h-amber);{% else %}color:var(--h-muted);{% endif %}">🚗 Vehicles</a>
     </div>
 
     <div class="flex flex-wrap items-center justify-between gap-2">
@@ -536,6 +537,287 @@
       </div>
     </div>
 
+  {% elif sub_tab == 'vehicles' %}
+    <!-- Vehicle Maintenance & Fuel Tracker (Personal & Household Vehicles) -->
+    <datalist id="vehicle-component-presets">
+      {% for preset in vehicle_component_presets %}
+      <option value="{{ preset }}">
+      {% endfor %}
+    </datalist>
+
+    <div class="space-y-4">
+      <!-- Header & Month Selector -->
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-semibold">Vehicle Maintenance &amp; Fuel Log</h2>
+          <p class="text-xs h-muted">Monthly mileage, fuel spend, replaced parts, general &amp; incident maintenance — synced with Auto Maintenance &amp; Tasks.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="flex items-center rounded-xl p-1 h-card text-xs">
+            <a href="?tab=vehicles&vyear={{ vehicles_data.prev_year }}&vmonth={{ vehicles_data.prev_month }}&period={{ budget.period }}&scope={{ scope }}" class="px-2.5 py-1 rounded-lg h-muted hover:text-white">‹</a>
+            <span class="px-2.5 py-1 font-semibold tabular-nums">{{ vehicles_data.month_label }}</span>
+            <a href="?tab=vehicles&vyear={{ vehicles_data.next_year }}&vmonth={{ vehicles_data.next_month }}&period={{ budget.period }}&scope={{ scope }}" class="px-2.5 py-1 rounded-lg h-muted hover:text-white">›</a>
+          </div>
+          <button type="button" @click="openMaint('{% if vehicles_data.vehicles %}{{ vehicles_data.vehicles.0.vehicle.id }}{% endif %}', 'general', false)" class="px-3 py-1.5 rounded-xl text-xs font-semibold h-card" style="color:var(--h-sky);">+ Log / Schedule Service</button>
+          <button type="button" @click="showVehicle = true" class="px-3 py-1.5 rounded-xl text-xs font-semibold" style="background:var(--h-amber);color:#111827;">+ Add Vehicle</button>
+        </div>
+      </div>
+
+      <!-- Month Summary KPI Strip -->
+      <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+        <div class="h-card rounded-2xl p-3 border-l-4" style="border-left-color:var(--h-amber);">
+          <div class="text-[11px] h-muted uppercase">Fuel ({{ vehicles_data.month_label }})</div>
+          <div class="text-lg font-bold tabular-nums mt-0.5" style="color:var(--h-amber);">${{ vehicles_data.total_fuel }}</div>
+        </div>
+        <div class="h-card rounded-2xl p-3 border-l-4" style="border-left-color:#2dd4bf;">
+          <div class="text-[11px] h-muted uppercase">Replaced Parts</div>
+          <div class="text-lg font-bold tabular-nums mt-0.5" style="color:#2dd4bf;">${{ vehicles_data.total_parts }}</div>
+        </div>
+        <div class="h-card rounded-2xl p-3 border-l-4" style="border-left-color:var(--h-sky);">
+          <div class="text-[11px] h-muted uppercase">General Maint.</div>
+          <div class="text-lg font-bold tabular-nums mt-0.5" style="color:var(--h-sky);">${{ vehicles_data.total_general }}</div>
+        </div>
+        <div class="h-card rounded-2xl p-3 border-l-4" style="border-left-color:var(--h-coral);">
+          <div class="text-[11px] h-muted uppercase">Incident Maint.</div>
+          <div class="text-lg font-bold tabular-nums mt-0.5" style="color:var(--h-coral);">${{ vehicles_data.total_incident }}</div>
+        </div>
+        <div class="h-card rounded-2xl p-3 col-span-2 sm:col-span-1">
+          <div class="text-[11px] h-muted uppercase">Month Auto Total</div>
+          <div class="text-lg font-bold tabular-nums mt-0.5">${{ vehicles_data.grand_total }}</div>
+          <div class="text-[11px] h-muted">{{ vehicles_data.upcoming_scheduled_count }} scheduled task{{ vehicles_data.upcoming_scheduled_count|pluralize }}</div>
+        </div>
+      </div>
+
+      {% if not vehicles_data.vehicles %}
+      <section class="h-card rounded-2xl p-6 text-center space-y-2.5">
+        <div class="text-2xl">🚗</div>
+        <div class="text-sm font-semibold">No vehicles tracked yet</div>
+        <p class="text-xs h-muted max-w-md mx-auto">Add personal or household vehicles (e.g., Chevy Astro, Honda Civic, Suzuki Intruder) to replace manual maintenance spreadsheets and automatically sync expenses &amp; service reminders.</p>
+        <button type="button" @click="showVehicle = true" class="px-4 py-2 rounded-xl text-xs font-semibold" style="background:var(--h-amber);color:#111827;">+ Add Your First Vehicle</button>
+      </section>
+      {% endif %}
+
+      <!-- Per-Vehicle Monthly Sheet Cards -->
+      {% for row in vehicles_data.vehicles %}
+      <section class="h-card rounded-2xl p-4 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b" style="border-color:var(--h-border);">
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <h3 class="text-base font-bold truncate">
+                {% if row.vehicle.vehicle_type == 'motorcycle' %}🏍️{% elif row.vehicle.vehicle_type == 'truck' %}🛻{% elif row.vehicle.vehicle_type == 'van' %}🚐{% elif row.vehicle.vehicle_type == 'suv' %}🚙{% else %}🚗{% endif %}
+                {{ row.vehicle.name }}
+              </h3>
+              <span class="text-[10px] px-2 py-0.5 rounded-full h-card-alt h-muted uppercase">{{ row.vehicle.get_scope_display }}</span>
+              {% if row.vehicle.year or row.vehicle.make or row.vehicle.model_name %}
+              <span class="text-xs h-muted">{{ row.vehicle.year|default:'' }} {{ row.vehicle.make }} {{ row.vehicle.model_name }}</span>
+              {% endif %}
+            </div>
+            <div class="text-xs h-muted mt-0.5 flex flex-wrap items-center gap-2">
+              <span class="tabular-nums">Odometer: <strong style="color:var(--h-text);">{{ row.vehicle.current_mileage }}</strong> mi</span>
+              <span>·</span>
+              <span class="tabular-nums">{{ vehicles_data.month_label }} Total: <strong style="color:var(--h-amber);">${{ row.month_total }}</strong></span>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5 text-xs">
+            <button type="button" @click="openMaint({{ row.vehicle.id }}, 'general', false)" class="px-2.5 py-1.5 rounded-xl font-medium" style="background:var(--h-sky-soft);color:var(--h-sky);">+ Service</button>
+            <button type="button" @click="openMaint({{ row.vehicle.id }}, 'general', true)" class="px-2.5 py-1.5 rounded-xl font-medium" style="background:var(--h-amber-soft);color:var(--h-amber);">+ Schedule</button>
+            <button type="button" @click="openEditVehicle({
+              id: {{ row.vehicle.id }},
+              name: '{{ row.vehicle.name|escapejs }}',
+              year: '{{ row.vehicle.year|default:'' }}',
+              make: '{{ row.vehicle.make|escapejs }}',
+              model_name: '{{ row.vehicle.model_name|escapejs }}',
+              vehicle_type: '{{ row.vehicle.vehicle_type }}',
+              current_mileage: '{{ row.vehicle.current_mileage }}',
+              scope: '{{ row.vehicle.scope }}',
+              notes: '{{ row.vehicle.notes|escapejs }}'
+            })" class="px-2.5 py-1.5 rounded-xl h-card-alt h-muted hover:text-white">Edit</button>
+            <form method="post" action="{% url 'vehicle_delete' row.vehicle.id %}" onsubmit="return confirm('Delete {{ row.vehicle.name|escapejs }} and all its synced maintenance records?')">
+              {% csrf_token %}
+              <button type="submit" class="px-2 py-1.5 rounded-xl h-card-alt h-muted hover:text-rose-400">✕</button>
+            </form>
+          </div>
+        </div>
+
+        <div class="grid lg:grid-cols-12 gap-3 items-start">
+          <!-- Column 1: Mileage, Fuel & Annotations (Matches Yellow & Purple Spreadsheet Columns) -->
+          <form method="post" action="{% url 'vehicle_monthly_log_save' row.vehicle.id %}" class="lg:col-span-4 h-card-alt rounded-xl p-3 space-y-2.5 border-l-4" style="border-left-color:var(--h-amber);">
+            {% csrf_token %}
+            <input type="hidden" name="year" value="{{ vehicles_data.year }}" />
+            <input type="hidden" name="month" value="{{ vehicles_data.month }}" />
+            <input type="hidden" name="next" value="{{ request.get_full_path }}" />
+            <div class="flex items-center justify-between text-xs font-semibold">
+              <span style="color:var(--h-amber);">⛽ {{ vehicles_data.month_label }} Log</span>
+              <span class="text-[10px] h-muted">Syncs fuel → Auto Maint.</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2 text-xs">
+              <div>
+                <label class="h-muted block mb-1">Mileage (mi)</label>
+                <input name="mileage" type="number" min="0" value="{{ row.mileage|default_if_none:'' }}" placeholder="{{ row.vehicle.current_mileage }}" class="w-full px-2.5 py-1.5 rounded-lg h-card tabular-nums outline-none" />
+              </div>
+              <div>
+                <label class="h-muted block mb-1">Fuel ($)</label>
+                <input name="fuel_cost" type="number" step="0.01" min="0" value="{{ row.fuel_cost }}" class="w-full px-2.5 py-1.5 rounded-lg h-card tabular-nums outline-none" />
+              </div>
+            </div>
+            <div class="text-xs">
+              <label class="h-muted block mb-1">Annotations / Monthly Notes</label>
+              <textarea name="annotations" rows="2" placeholder="Fluid checks, unusual noises, inspection reminders..." class="w-full px-2.5 py-1.5 rounded-lg h-card outline-none">{{ row.annotations }}</textarea>
+            </div>
+            <button type="submit" class="w-full py-1.5 rounded-lg text-xs font-semibold" style="background:var(--h-amber-soft);color:var(--h-amber);">Save Month Log &amp; Sync Fuel</button>
+          </form>
+
+          <!-- Column 2: Replaced Parts, General Maintenance, Incident Maintenance & Scheduled Tasks -->
+          <div class="lg:col-span-8 space-y-3">
+            <div class="grid sm:grid-cols-3 gap-2.5">
+              <!-- Replaced Parts -->
+              <div class="h-card-alt rounded-xl p-3 space-y-2 border-t-2" style="border-top-color:#2dd4bf;">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="font-semibold" style="color:#2dd4bf;">🔧 Parts</span>
+                  <div class="flex items-center gap-1.5">
+                    <span class="tabular-nums font-bold">${{ row.parts_total }}</span>
+                    <button type="button" @click="openMaint({{ row.vehicle.id }}, 'part', false)" class="px-1.5 py-0.5 rounded h-card text-[10px]">+ Add</button>
+                  </div>
+                </div>
+                <div class="space-y-1.5 text-xs">
+                  {% for e in row.parts_entries %}
+                  <div class="p-2 rounded-lg h-card flex items-start justify-between gap-2">
+                    <div class="min-w-0">
+                      <div class="font-medium truncate">{{ e.component }}</div>
+                      <div class="text-[10px] h-muted">{{ e.date|date:"M d" }}{% if e.mileage_at_service %} · {{ e.mileage_at_service }} mi{% endif %}</div>
+                      {% if e.description %}<div class="text-[10px] h-muted truncate">{{ e.description }}</div>{% endif %}
+                    </div>
+                    <div class="flex flex-col items-end gap-1 flex-shrink-0">
+                      <span class="tabular-nums font-semibold">${{ e.cost }}</span>
+                      <div class="flex items-center gap-1">
+                        <button type="button" @click="openEditMaint({ id: {{ e.id }}, vehicle_id: '{{ e.vehicle_id }}', kind: '{{ e.kind }}', action: '{{ e.action }}', component: '{{ e.component|escapejs }}', date: '{{ e.date|date:'Y-m-d' }}', cost: '{{ e.cost }}', mileage_at_service: '{{ e.mileage_at_service|default:'' }}', is_scheduled: {{ e.is_scheduled|yesno:'true,false' }}, is_completed: {{ e.is_completed|yesno:'true,false' }}, rrule: '{{ e.rrule }}', scope: '{{ e.scope }}', description: '{{ e.description|escapejs }}' })" class="text-[10px] h-muted hover:text-amber-400">Edit</button>
+                        <form method="post" action="{% url 'vehicle_entry_delete' e.id %}">
+                          {% csrf_token %}
+                          <input type="hidden" name="next" value="{{ request.get_full_path }}" />
+                          <button type="submit" class="text-[10px] h-muted hover:text-rose-400">✕</button>
+                        </form>
+                      </div>
+                    </div>
+                  </div>
+                  {% empty %}
+                  <p class="text-[11px] h-muted">No parts logged this month.</p>
+                  {% endfor %}
+                </div>
+              </div>
+
+              <!-- General Maintenance -->
+              <div class="h-card-alt rounded-xl p-3 space-y-2 border-t-2" style="border-top-color:var(--h-sky);">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="font-semibold" style="color:var(--h-sky);">🛠️ General Maint.</span>
+                  <div class="flex items-center gap-1.5">
+                    <span class="tabular-nums font-bold">${{ row.general_total }}</span>
+                    <button type="button" @click="openMaint({{ row.vehicle.id }}, 'general', false)" class="px-1.5 py-0.5 rounded h-card text-[10px]">+ Add</button>
+                  </div>
+                </div>
+                <div class="space-y-1.5 text-xs">
+                  {% for e in row.general_entries %}
+                  <div class="p-2 rounded-lg h-card flex items-start justify-between gap-2">
+                    <div class="min-w-0">
+                      <div class="font-medium truncate">{{ e.get_action_display }} · {{ e.component }}</div>
+                      <div class="text-[10px] h-muted">{{ e.date|date:"M d" }}{% if e.mileage_at_service %} · {{ e.mileage_at_service }} mi{% endif %}</div>
+                      {% if e.description %}<div class="text-[10px] h-muted truncate">{{ e.description }}</div>{% endif %}
+                    </div>
+                    <div class="flex flex-col items-end gap-1 flex-shrink-0">
+                      <span class="tabular-nums font-semibold">${{ e.cost }}</span>
+                      <div class="flex items-center gap-1">
+                        <button type="button" @click="openEditMaint({ id: {{ e.id }}, vehicle_id: '{{ e.vehicle_id }}', kind: '{{ e.kind }}', action: '{{ e.action }}', component: '{{ e.component|escapejs }}', date: '{{ e.date|date:'Y-m-d' }}', cost: '{{ e.cost }}', mileage_at_service: '{{ e.mileage_at_service|default:'' }}', is_scheduled: {{ e.is_scheduled|yesno:'true,false' }}, is_completed: {{ e.is_completed|yesno:'true,false' }}, rrule: '{{ e.rrule }}', scope: '{{ e.scope }}', description: '{{ e.description|escapejs }}' })" class="text-[10px] h-muted hover:text-amber-400">Edit</button>
+                        <form method="post" action="{% url 'vehicle_entry_delete' e.id %}">
+                          {% csrf_token %}
+                          <input type="hidden" name="next" value="{{ request.get_full_path }}" />
+                          <button type="submit" class="text-[10px] h-muted hover:text-rose-400">✕</button>
+                        </form>
+                      </div>
+                    </div>
+                  </div>
+                  {% empty %}
+                  <p class="text-[11px] h-muted">No general service this month.</p>
+                  {% endfor %}
+                </div>
+              </div>
+
+              <!-- Incident Maintenance -->
+              <div class="h-card-alt rounded-xl p-3 space-y-2 border-t-2" style="border-top-color:var(--h-coral);">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="font-semibold" style="color:var(--h-coral);">⚠️ Incidents</span>
+                  <div class="flex items-center gap-1.5">
+                    <span class="tabular-nums font-bold">${{ row.incident_total }}</span>
+                    <button type="button" @click="openMaint({{ row.vehicle.id }}, 'incident', false)" class="px-1.5 py-0.5 rounded h-card text-[10px]">+ Add</button>
+                  </div>
+                </div>
+                <div class="space-y-1.5 text-xs">
+                  {% for e in row.incident_entries %}
+                  <div class="p-2 rounded-lg h-card flex items-start justify-between gap-2">
+                    <div class="min-w-0">
+                      <div class="font-medium truncate">{{ e.component }}</div>
+                      <div class="text-[10px] h-muted">{{ e.date|date:"M d" }}{% if e.description %} · {{ e.description }}{% endif %}</div>
+                    </div>
+                    <div class="flex flex-col items-end gap-1 flex-shrink-0">
+                      <span class="tabular-nums font-semibold" style="color:var(--h-coral);">${{ e.cost }}</span>
+                      <div class="flex items-center gap-1">
+                        <button type="button" @click="openEditMaint({ id: {{ e.id }}, vehicle_id: '{{ e.vehicle_id }}', kind: '{{ e.kind }}', action: '{{ e.action }}', component: '{{ e.component|escapejs }}', date: '{{ e.date|date:'Y-m-d' }}', cost: '{{ e.cost }}', mileage_at_service: '{{ e.mileage_at_service|default:'' }}', is_scheduled: {{ e.is_scheduled|yesno:'true,false' }}, is_completed: {{ e.is_completed|yesno:'true,false' }}, rrule: '{{ e.rrule }}', scope: '{{ e.scope }}', description: '{{ e.description|escapejs }}' })" class="text-[10px] h-muted hover:text-amber-400">Edit</button>
+                        <form method="post" action="{% url 'vehicle_entry_delete' e.id %}">
+                          {% csrf_token %}
+                          <input type="hidden" name="next" value="{{ request.get_full_path }}" />
+                          <button type="submit" class="text-[10px] h-muted hover:text-rose-400">✕</button>
+                        </form>
+                      </div>
+                    </div>
+                  </div>
+                  {% empty %}
+                  <p class="text-[11px] h-muted">No incidents this month.</p>
+                  {% endfor %}
+                </div>
+              </div>
+            </div>
+
+            <!-- Scheduled Maintenance Tasks -->
+            <div class="h-card-alt rounded-xl p-3 space-y-2">
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-semibold" style="color:var(--h-amber);">📅 Scheduled Maintenance (Synced to Tasks)</span>
+                <button type="button" @click="openMaint({{ row.vehicle.id }}, 'general', true)" class="text-[11px] px-2 py-0.5 rounded h-card" style="color:var(--h-amber);">+ Schedule Service</button>
+              </div>
+              <div class="space-y-1.5 text-xs">
+                {% for e in row.scheduled_entries %}
+                <div class="p-2 rounded-lg h-card flex flex-wrap items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="font-medium">{{ e.get_action_display }} · {{ e.component }}</div>
+                    <div class="text-[11px] h-muted">
+                      Due {{ e.date|date:"M d, Y" }} · Est. ${{ e.cost }}
+                      {% if e.rrule %} · ↻ {{ e.rrule }}{% endif %}
+                      {% if e.work_item_id %} · <a href="{% url 'tasks' %}?view=checklist" class="underline" style="color:var(--h-sky);">Task #{{ e.work_item_id }}</a>{% endif %}
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-1.5">
+                    <form method="post" action="{% url 'vehicle_entry_complete' e.id %}" class="flex items-center gap-1">
+                      {% csrf_token %}
+                      <input type="hidden" name="next" value="{{ request.get_full_path }}" />
+                      <input name="cost" type="number" step="0.01" value="{{ e.cost }}" class="w-20 px-2 py-1 rounded h-card-alt tabular-nums text-[11px] outline-none" title="Actual cost ($)" />
+                      <button type="submit" class="px-2.5 py-1 rounded-lg font-semibold text-[11px]" style="background:var(--h-emerald-soft);color:var(--h-emerald);">✓ Complete</button>
+                    </form>
+                    <button type="button" @click="openEditMaint({ id: {{ e.id }}, vehicle_id: '{{ e.vehicle_id }}', kind: '{{ e.kind }}', action: '{{ e.action }}', component: '{{ e.component|escapejs }}', date: '{{ e.date|date:'Y-m-d' }}', cost: '{{ e.cost }}', mileage_at_service: '{{ e.mileage_at_service|default:'' }}', is_scheduled: {{ e.is_scheduled|yesno:'true,false' }}, is_completed: {{ e.is_completed|yesno:'true,false' }}, rrule: '{{ e.rrule }}', scope: '{{ e.scope }}', description: '{{ e.description|escapejs }}' })" class="px-2 py-1 rounded h-card-alt text-[11px] h-muted">Edit</button>
+                    <form method="post" action="{% url 'vehicle_entry_delete' e.id %}">
+                      {% csrf_token %}
+                      <input type="hidden" name="next" value="{{ request.get_full_path }}" />
+                      <button type="submit" class="px-1.5 py-1 text-[11px] h-muted hover:text-rose-400">✕</button>
+                    </form>
+                  </div>
+                </div>
+                {% empty %}
+                <p class="text-[11px] h-muted">No upcoming scheduled maintenance for {{ row.vehicle.name }}.</p>
+                {% endfor %}
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      {% endfor %}
+    </div>
+
   {% else %}
     <!-- Ledger (One-Time / Manual / Mealie Expenses) -->
     <div class="h-card rounded-2xl divide-y h-border">
@@ -1021,6 +1303,224 @@
     </div>
   </div>
 
+  <!-- Add Vehicle Modal -->
+  <div x-show="showVehicle" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 bg-black/60" x-cloak>
+    <div @click.away="showVehicle = false" class="w-full max-w-md h-card rounded-2xl p-4 space-y-3 shadow-2xl max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-semibold">Add Vehicle</h2>
+        <button @click="showVehicle = false" type="button" class="h-muted">✕</button>
+      </div>
+      <form method="post" action="{% url 'vehicle_create' %}" class="space-y-2.5 text-xs">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{{ request.get_full_path }}" />
+        <input name="name" type="text" required placeholder="Vehicle Name (e.g., Chevy Astro, Honda Civic)" class="w-full px-3 py-2 rounded-xl h-card-alt text-sm outline-none" />
+        <div class="grid grid-cols-3 gap-2">
+          <div><label class="h-muted block mb-1">Year</label><input name="year" type="number" min="1900" max="2100" placeholder="2004" class="w-full px-2.5 py-2 rounded-xl h-card-alt tabular-nums outline-none" /></div>
+          <div><label class="h-muted block mb-1">Make</label><input name="make" type="text" placeholder="Chevy" class="w-full px-2.5 py-2 rounded-xl h-card-alt outline-none" /></div>
+          <div><label class="h-muted block mb-1">Model</label><input name="model_name" type="text" placeholder="Astro" class="w-full px-2.5 py-2 rounded-xl h-card-alt outline-none" /></div>
+        </div>
+        <div class="grid grid-cols-3 gap-2">
+          <div>
+            <label class="h-muted block mb-1">Type</label>
+            <select name="vehicle_type" class="w-full px-2.5 py-2 rounded-xl h-card-alt outline-none">
+              {% for val, lbl in vehicle_type_choices %}
+              <option value="{{ val }}">{{ lbl }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div><label class="h-muted block mb-1">Odometer (mi)</label><input name="current_mileage" type="number" min="0" value="0" class="w-full px-2.5 py-2 rounded-xl h-card-alt tabular-nums outline-none" /></div>
+          <div>
+            <label class="h-muted block mb-1">Managed By</label>
+            <select name="scope" class="w-full px-2.5 py-2 rounded-xl h-card-alt outline-none">
+              <option value="household">Household</option>
+              <option value="personal">Personal</option>
+            </select>
+          </div>
+        </div>
+        <textarea name="notes" rows="2" placeholder="Optional VIN, tire size, oil type, plate..." class="w-full px-3 py-2 rounded-xl h-card-alt outline-none"></textarea>
+        <button type="submit" class="w-full py-2.5 rounded-xl font-semibold" style="background:var(--h-amber);color:#111827;">Add Vehicle</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Edit Vehicle Modal -->
+  <div x-show="editVehicle" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 bg-black/60" x-cloak>
+    <div @click.away="editVehicle = null" class="w-full max-w-md h-card rounded-2xl p-4 space-y-3 shadow-2xl max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-semibold">Edit Vehicle</h2>
+        <button @click="editVehicle = null" type="button" class="h-muted">✕</button>
+      </div>
+      <template x-if="editVehicle">
+      <form method="post" :action="'/budget/vehicles/' + editVehicle.id + '/edit/'" class="space-y-2.5 text-xs">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{{ request.get_full_path }}" />
+        <input name="name" type="text" required x-model="editVehicle.name" class="w-full px-3 py-2 rounded-xl h-card-alt text-sm outline-none" />
+        <div class="grid grid-cols-3 gap-2">
+          <div><label class="h-muted block mb-1">Year</label><input name="year" type="number" min="1900" max="2100" x-model="editVehicle.year" class="w-full px-2.5 py-2 rounded-xl h-card-alt tabular-nums outline-none" /></div>
+          <div><label class="h-muted block mb-1">Make</label><input name="make" type="text" x-model="editVehicle.make" class="w-full px-2.5 py-2 rounded-xl h-card-alt outline-none" /></div>
+          <div><label class="h-muted block mb-1">Model</label><input name="model_name" type="text" x-model="editVehicle.model_name" class="w-full px-2.5 py-2 rounded-xl h-card-alt outline-none" /></div>
+        </div>
+        <div class="grid grid-cols-3 gap-2">
+          <div>
+            <label class="h-muted block mb-1">Type</label>
+            <select name="vehicle_type" x-model="editVehicle.vehicle_type" class="w-full px-2.5 py-2 rounded-xl h-card-alt outline-none">
+              {% for val, lbl in vehicle_type_choices %}
+              <option value="{{ val }}">{{ lbl }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div><label class="h-muted block mb-1">Odometer (mi)</label><input name="current_mileage" type="number" min="0" x-model="editVehicle.current_mileage" class="w-full px-2.5 py-2 rounded-xl h-card-alt tabular-nums outline-none" /></div>
+          <div>
+            <label class="h-muted block mb-1">Managed By</label>
+            <select name="scope" x-model="editVehicle.scope" class="w-full px-2.5 py-2 rounded-xl h-card-alt outline-none">
+              <option value="household">Household</option>
+              <option value="personal">Personal</option>
+            </select>
+          </div>
+        </div>
+        <textarea name="notes" rows="2" x-model="editVehicle.notes" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none"></textarea>
+        <button type="submit" class="w-full py-2.5 rounded-xl font-semibold" style="background:var(--h-amber);color:#111827;">Save Vehicle</button>
+      </form>
+      </template>
+    </div>
+  </div>
+
+  <!-- Log / Schedule Maintenance Entry Modal -->
+  <div x-show="showMaint" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 bg-black/60" x-cloak>
+    <div @click.away="showMaint = false" class="w-full max-w-md h-card rounded-2xl p-4 space-y-3 shadow-2xl max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-semibold">Log or Schedule Maintenance</h2>
+        <button @click="showMaint = false" type="button" class="h-muted">✕</button>
+      </div>
+      <form method="post" action="{% url 'vehicle_entry_create' %}" class="space-y-2.5 text-xs">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{{ request.get_full_path }}" />
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="h-muted block mb-1">Vehicle</label>
+            <select name="vehicle_id" required x-model="maintForm.vehicle_id" class="w-full px-2.5 py-2 rounded-xl h-card-alt outline-none">
+              {% for row in vehicles_data.vehicles %}
+              <option value="{{ row.vehicle.id }}">{{ row.vehicle.name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div>
+            <label class="h-muted block mb-1">Category</label>
+            <select name="kind" x-model="maintForm.kind" class="w-full px-2.5 py-2 rounded-xl h-card-alt outline-none">
+              {% for val, lbl in vehicle_kind_choices %}
+              <option value="{{ val }}">{{ lbl }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="h-muted block mb-1">Component / Part</label>
+            <input name="component" type="text" required list="vehicle-component-presets" x-model="maintForm.component" placeholder="e.g., Oil Change, Air Filter" class="w-full px-2.5 py-2 rounded-xl h-card-alt outline-none" />
+          </div>
+          <div>
+            <label class="h-muted block mb-1">Action</label>
+            <select name="action" x-model="maintForm.action" class="w-full px-2.5 py-2 rounded-xl h-card-alt outline-none">
+              {% for val, lbl in vehicle_action_choices %}
+              <option value="{{ val }}">{{ lbl }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+        <div class="grid grid-cols-3 gap-2">
+          <div><label class="h-muted block mb-1">Date</label><input name="date" type="date" x-model="maintForm.date" class="w-full px-2 py-2 rounded-xl h-card-alt outline-none" /></div>
+          <div><label class="h-muted block mb-1">Cost ($)</label><input name="cost" type="number" step="0.01" min="0" x-model="maintForm.cost" class="w-full px-2 py-2 rounded-xl h-card-alt tabular-nums outline-none" /></div>
+          <div><label class="h-muted block mb-1">Odometer</label><input name="mileage_at_service" type="number" min="0" placeholder="Optional" class="w-full px-2 py-2 rounded-xl h-card-alt tabular-nums outline-none" /></div>
+        </div>
+        <textarea name="description" rows="2" placeholder="Part numbers, incident notes, shop details..." class="w-full px-3 py-2 rounded-xl h-card-alt outline-none"></textarea>
+        <div class="h-card-alt rounded-xl p-2.5 space-y-2">
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" name="is_scheduled" value="1" x-model="maintForm.is_scheduled" class="accent-amber-500" />
+            <span class="font-medium">Schedule as future Task (syncs cost &amp; reminder to Tasks)</span>
+          </label>
+          <div x-show="maintForm.is_scheduled" class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="h-muted block mb-1">Repeat Service</label>
+              <select name="rrule" x-model="maintForm.rrule" class="w-full px-2 py-1.5 rounded-lg h-card outline-none">
+                <option value="">One-time</option>
+                <option value="monthly">Monthly</option>
+                <option value="quarterly">Every 3 Months</option>
+                <option value="semiannual">Every 6 Months</option>
+                <option value="yearly">Yearly</option>
+              </select>
+            </div>
+            <div>
+              <label class="h-muted block mb-1">Budget Scope</label>
+              <select name="scope" class="w-full px-2 py-1.5 rounded-lg h-card outline-none">
+                <option value="household">Household</option>
+                <option value="personal">Personal</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <button type="submit" class="w-full py-2.5 rounded-xl font-semibold" style="background:var(--h-amber);color:#111827;" x-text="maintForm.is_scheduled ? 'Schedule Maintenance Task' : 'Save Maintenance Entry'"></button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Edit Maintenance Entry Modal -->
+  <div x-show="editMaint" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 bg-black/60" x-cloak>
+    <div @click.away="editMaint = null" class="w-full max-w-md h-card rounded-2xl p-4 space-y-3 shadow-2xl max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-semibold">Edit Maintenance Entry</h2>
+        <button @click="editMaint = null" type="button" class="h-muted">✕</button>
+      </div>
+      <template x-if="editMaint">
+      <form method="post" :action="'/budget/vehicles/entry/' + editMaint.id + '/edit/'" class="space-y-2.5 text-xs">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{{ request.get_full_path }}" />
+        <input type="hidden" name="is_scheduled_present" value="1" />
+        <input type="hidden" name="is_completed_present" value="1" />
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="h-muted block mb-1">Category</label>
+            <select name="kind" x-model="editMaint.kind" class="w-full px-2.5 py-2 rounded-xl h-card-alt outline-none">
+              {% for val, lbl in vehicle_kind_choices %}
+              <option value="{{ val }}">{{ lbl }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div>
+            <label class="h-muted block mb-1">Action</label>
+            <select name="action" x-model="editMaint.action" class="w-full px-2.5 py-2 rounded-xl h-card-alt outline-none">
+              {% for val, lbl in vehicle_action_choices %}
+              <option value="{{ val }}">{{ lbl }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+        <input name="component" type="text" required list="vehicle-component-presets" x-model="editMaint.component" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none" />
+        <div class="grid grid-cols-3 gap-2">
+          <div><label class="h-muted block mb-1">Date</label><input name="date" type="date" x-model="editMaint.date" class="w-full px-2 py-2 rounded-xl h-card-alt outline-none" /></div>
+          <div><label class="h-muted block mb-1">Cost ($)</label><input name="cost" type="number" step="0.01" min="0" x-model="editMaint.cost" class="w-full px-2 py-2 rounded-xl h-card-alt tabular-nums outline-none" /></div>
+          <div><label class="h-muted block mb-1">Odometer</label><input name="mileage_at_service" type="number" min="0" x-model="editMaint.mileage_at_service" class="w-full px-2 py-2 rounded-xl h-card-alt tabular-nums outline-none" /></div>
+        </div>
+        <textarea name="description" rows="2" x-model="editMaint.description" class="w-full px-3 py-2 rounded-xl h-card-alt outline-none"></textarea>
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <label class="flex items-center gap-1.5 cursor-pointer">
+            <input type="checkbox" name="is_scheduled" value="1" x-model="editMaint.is_scheduled" class="accent-amber-500" />
+            <span>Sync Task</span>
+          </label>
+          <label class="flex items-center gap-1.5 cursor-pointer">
+            <input type="checkbox" name="is_completed" value="1" x-model="editMaint.is_completed" class="accent-emerald-500" />
+            <span>Completed (logs expense)</span>
+          </label>
+          <select name="scope" x-model="editMaint.scope" class="px-2 py-1 rounded-lg h-card-alt outline-none">
+            <option value="household">Household</option>
+            <option value="personal">Personal</option>
+          </select>
+        </div>
+        <button type="submit" class="w-full py-2.5 rounded-xl font-semibold" style="background:var(--h-amber);color:#111827;">Save Maintenance Changes</button>
+      </form>
+      </template>
+    </div>
+  </div>
+
 </div>
 {% endblock %}
 
@@ -1034,9 +1534,25 @@ function budgetApp() {
 
   return {
     showExpense: false, showDeposit: false, showCat: false, showFund: false, showIncome: false, showBill: false,
-    showSavings: false, showDebt: false,
+    showSavings: false, showDebt: false, showVehicle: false, showMaint: false,
     depositSource: 'outside',
-    editCat: null, editBill: null, editTx: null, editFund: null, editSavings: null, editDebt: null,
+    editCat: null, editBill: null, editTx: null, editFund: null, editSavings: null, editDebt: null, editVehicle: null, editMaint: null,
+    maintForm: { vehicle_id: '', kind: 'general', action: 'replace', component: '', date: '{{ today_iso }}', cost: '0.00', is_scheduled: false, rrule: '' },
+    openEditVehicle(v) { this.editVehicle = v; },
+    openMaint(vehicleId, kind, scheduled) {
+      this.maintForm = {
+        vehicle_id: String(vehicleId || ''),
+        kind: kind || 'general',
+        action: 'replace',
+        component: '',
+        date: '{{ today_iso }}',
+        cost: '0.00',
+        is_scheduled: !!scheduled,
+        rrule: ''
+      };
+      this.showMaint = true;
+    },
+    openEditMaint(e) { this.editMaint = e; },
     chartMode: 'overview',
     selectedSlice: null,
     pieData,
